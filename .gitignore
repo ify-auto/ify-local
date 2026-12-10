@@ -5,7 +5,12 @@ npm-debug.log*
 # Local runtime state: the SQLite database, downloaded payloads, the browser profile directory,
 # exported proxy documents and the local log. None of it is source, and the database can contain a
 # client's own payload values.
-data/
+#
+# ANCHORED ON PURPOSE. This rule was a bare `data/`, which has no separator and therefore matched at
+# EVERY depth -- including `src/data/`, the variable store's own source. `local/src/data/index.js` and
+# `scope.js` were never committed because of it. The leading slash holds the rule to `<here>/data/`,
+# which is the runtime state, and to nothing else (the root .gitignore carries the same exception).
+/data/
 .tmp-*/
 
 # Local configuration. A bare `.env` already matches at any depth; the explicit **/ keeps that intent.
