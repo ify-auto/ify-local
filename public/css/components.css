@@ -1,0 +1,1435 @@
+/* ==========================================================================
+   Components
+   Buttons §15 · Forms §16 · Status §17 · Metrics §23 · Sections §14 ·
+   Record cards §01–§13 · States §22–§24 · Modal §25 · Toasts §26
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- buttons
+   ONE button for every page (`core/ui.js#button`, `components/form.js#actionButton`).
+
+   VARIANTS   primary (the page's one main action) · the default (secondary: a bordered control)
+              · ghost (a quiet row action) · danger (a destructive action).
+   SIZES      sm (card and table rows) · md (the default) · lg (a page header's primary action).
+   STATES     hover · active · focus-visible · disabled · loading (`aria-busy="true"`).
+   Every dimension is a token, so a button cannot drift from the shared scale. */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--btn-gap);
+  height: var(--btn-h);
+  padding: 0 var(--btn-pad-x);
+  margin: 0;
+  border-radius: var(--btn-radius);
+  border: var(--border-width) solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--fast) var(--ease);
+}
+
+.btn svg {
+  flex: none;
+  width: var(--btn-icon-size);
+  height: var(--btn-icon-size);
+}
+
+.btn:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--surface-2);
+  border-color: var(--accent-line);
+  color: var(--text-strong);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* ONE focus appearance, shared with inputs and cards. */
+.btn:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
+}
+
+/* A disabled control is inert AND visibly so; a loading one says "working" without pretending to be off. */
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
+}
+
+.btn[aria-busy='true'] {
+  cursor: progress;
+}
+
+.btn-primary {
+  background: linear-gradient(180deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 78%, var(--accent-deep)) 100%);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: transparent;
+  color: var(--on-accent);
+  filter: brightness(1.04);
+}
+
+/* The explicit secondary: a bordered, transparent control beside a primary one. */
+.btn-secondary {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: transparent;
+  color: var(--text-strong);
+}
+
+.btn-danger {
+  background: var(--error-soft);
+  border-color: var(--error-line);
+  color: var(--error-text);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--error) 20%, transparent);
+  border-color: var(--error-line);
+  color: var(--error-text);
+}
+
+.btn-sm {
+  height: var(--btn-h-sm);
+  padding: 0 var(--btn-pad-x-sm);
+  font-size: var(--text-xs);
+}
+
+.btn-sm svg {
+  width: var(--btn-icon-size-sm);
+  height: var(--btn-icon-size-sm);
+}
+
+.btn-lg {
+  height: var(--btn-h-lg);
+  padding: 0 var(--btn-pad-x-lg);
+  font-size: var(--text-base);
+}
+
+/* A button that owns a row (a dialog's full-width action). */
+.btn-block {
+  display: flex;
+  width: 100%;
+}
+
+/* ---------------------------------------------------------------- forms */
+
+.field {
+  margin-bottom: var(--field-gap);
+}
+
+.field label,
+.field > label {
+  display: block;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+.input {
+  width: 100%;
+  height: var(--input-h);
+  padding: 0 var(--input-pad-x);
+  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+
+.input::placeholder {
+  color: var(--text-subtle);
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--focus-color);
+  box-shadow: var(--focus-shadow);
+}
+
+.input:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
+}
+
+/* A field that is refused: the border says so, and the hint beside it says why (§16). */
+.input[aria-invalid='true'] {
+  border-color: var(--error-line);
+}
+
+/* Machine-entered values read as technical data (§16). */
+.input.mono,
+input.mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.form-error {
+  margin-top: var(--space-2);
+  color: var(--error-text);
+  font-size: var(--text-xs);
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+/* Native pickers, dark (§38 of the kit: no bright browser-default chrome). */
+.input[type='datetime-local'],
+.input[type='date'],
+.input[type='time'],
+select.input {
+  color-scheme: dark;
+}
+
+/* A spinner at two sizes: the inline one a row uses, and the block one a state uses. */
+.spinner-sm {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+
+/* ---------------------------------------------------------------- badges
+   A status pill: always carries its label, never colour alone (§17). The dot is `currentColor`, so a
+   tone is stated ONCE — as the text colour — and its surface/line are derived from it. */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--badge-gap);
+  min-height: var(--badge-h);
+  padding: 0 var(--badge-pad-x);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--badge-radius);
+  font-family: var(--font-ui);
+  font-size: var(--badge-font-size);
+  font-weight: var(--badge-font-weight);
+  letter-spacing: var(--badge-letter-spacing);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.badge::before {
+  content: '';
+  width: var(--badge-dot);
+  height: var(--badge-dot);
+  border-radius: var(--radius-circle);
+  background: currentColor;
+  flex: none;
+}
+
+/* A badge with no dot, for a count or a label that is not a state. */
+.badge.is-plain::before {
+  display: none;
+}
+
+.badge-sm {
+  min-height: 18px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-3xs);
+}
+
+/* --- the semantic tones, each stated once --- */
+.badge-running,
+.badge-active,
+.badge-info {
+  color: var(--running);
+  background: var(--running-soft);
+}
+
+.badge-success,
+.badge-signed {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.badge-warning,
+.badge-sealed {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.badge-error,
+.badge-danger {
+  color: var(--error);
+  background: var(--error-soft);
+}
+
+.badge-idle,
+.badge-inactive,
+.badge-neutral {
+  color: var(--idle);
+  background: var(--idle-soft);
+}
+
+.badge-disabled,
+.badge-draft {
+  color: var(--disabled);
+  background: var(--disabled-soft);
+}
+
+/* Loading is a state of an OPERATION, not of a record: it pulses, and it still says what is happening. */
+.badge-loading {
+  color: var(--info);
+  background: var(--info-soft);
+}
+
+.badge-loading::before {
+  animation: pulse var(--shimmer-duration) var(--ease) infinite;
+}
+
+.badge-root,
+.badge-lts {
+  color: var(--accent);
+  background: var(--accent-soft-strong);
+  border-color: var(--accent-line);
+}
+
+/* ---------------------------------------------------------------- metrics */
+
+/* Compact summary metrics (§15). They are not database records. */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: var(--space-3);
+  margin-block: var(--space-6);
+}
+
+.metric {
+  background: var(--dark);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+}
+
+.metric-label {
+  font-size: var(--text-3xs);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.metric-value {
+  margin-top: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xl);
+  font-weight: 500;
+  color: var(--white);
+}
+
+.metric-value.accent {
+  color: var(--cyan);
+}
+
+.metric-value.alert {
+  color: var(--error);
+}
+
+/* A quiet sub-line under a metric value. */
+.metric-sub {
+  margin-top: var(--space-1);
+  font-size: var(--text-3xs);
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+/* A compact status pill for the top bar and sidebar footer. */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 3px var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--dark);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.status-pill .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  background: var(--success);
+}
+
+.status-pill.offline {
+  color: var(--error-text);
+  border-color: var(--error-line);
+}
+
+.status-pill.offline .dot {
+  background: var(--error);
+}
+
+/* ---------------------------------------------------------------- top bar */
+
+/* A quiet sub-line under a metric value. */
+.metric-sub {
+  margin-top: var(--space-1);
+  font-size: var(--text-3xs);
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+/* ---------------------------------------------------------------- sections (§14) */
+
+/*
+ * A page section: one titled region holding ONE collection of database records.
+ * The section is the visual equivalent of the old table; the record cards inside it
+ * are the equivalent of the rows. Unrelated collections never share a section.
+ */
+.section + .section {
+  margin-top: var(--space-6);
+}
+
+.section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.section-heading {
+  min-width: 0;
+}
+
+.section-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--white);
+}
+
+.section-desc {
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.section-side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* How many records this collection holds. */
+.section-count {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.section-body {
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------- record grid (§12) */
+
+.record-grid {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+
+/* Two panels side by side on a wide desktop, stacking on a narrow one.
+ * Fluid — no breakpoint, no fixed width. */
+.split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  align-items: flex-start;
+}
+
+.split > .split-main {
+  flex: 2 1 560px;
+  min-width: 0;
+}
+
+.split > .split-side {
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+/* Detailed records: one per row. */
+.record-grid.wide {
+  grid-template-columns: 1fr;
+}
+
+/* Compact records: up to three per row. */
+.record-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+}
+
+/* The notifications inbox is a multi-column card grid; an empty/error state spans the row
+ * instead of being squeezed into one column. */
+.notification-grid {
+  /* `min()` keeps the single-column floor from overflowing a very narrow content area. */
+  grid-template-columns: repeat(auto-fill, minmax(min(268px, 100%), 1fr));
+}
+
+.notification-grid > .state {
+  grid-column: 1 / -1;
+}
+
+.notification-grid > .notification-card {
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------- record card (§01–§13, §27) */
+
+.record-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--dark);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  margin-block: var(--space-6);
+  transition: border-color var(--fast) var(--ease);
+}
+
+.record-card:hover {
+  border-color: var(--border-strong);
+}
+
+/* Cyan emphasis for the one record that matters most in a section. */
+.record-card.accent {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  box-shadow: var(--glow);
+}
+
+/* A failed record reads as a failure at a glance, without shouting. */
+.record-card.is-error {
+  border-left: 2px solid var(--error);
+}
+
+/* The head wraps: a long badge row drops under the identity instead of
+ * crushing it to zero width (which broke word-break into one char per line). */
+.record-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.record-identity {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.record-eyebrow {
+  font-size: var(--text-3xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.record-id {
+  margin-top: var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--white);
+  letter-spacing: 0.03em;
+  word-break: break-all;
+}
+
+.record-title {
+  margin-top: var(--space-1);
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--white);
+}
+
+.record-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  /* Shrinkable, so a wide badge row wraps inside the card instead of overflowing. */
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* Primary and secondary information, on the 4px grid. */
+.record-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.record-field.wide {
+  grid-column: 1 / -1;
+}
+
+.record-label {
+  font-size: var(--text-3xs);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.record-value {
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  color: var(--white);
+  word-break: break-word;
+}
+
+.record-value.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Technical metadata: compact, subdued, monospace. */
+.record-meta {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--subtle);
+}
+
+.record-meta-item {
+  display: inline-flex;
+  gap: var(--space-2);
+}
+
+.record-meta-label {
+  color: var(--disabled);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* A problem with this record, surfaced in place (§24). */
+.record-problem {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning-text);
+  font-size: var(--text-xs);
+}
+
+/* Actions sit at the bottom so they line up across a row of cards. */
+.record-actions {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* ---------------------------------------------------------------- skeleton (§22) */
+
+/* Loading looks like data taking shape — never like fake records. */
+.skeleton {
+  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 37%, var(--surface) 63%);
+  background-size: 400% 100%;
+  border-radius: var(--radius-sm);
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-line {
+  height: 10px;
+}
+
+.skeleton-line.short {
+  width: 38%;
+}
+
+.skeleton-line.medium {
+  width: 64%;
+}
+
+.skeleton-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background: var(--dark);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+}
+
+.skeleton-row {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.skeleton-row > * {
+  flex: 1;
+}
+
+
+/* ---------------------------------------------------------------- panel */
+
+/*
+ * A generic content panel: NOT a database record, so not a record card. Used for
+ * forms, deploy controls and server identity, where a card-shaped box is right but a
+ * record structure would be invented.
+ */
+.panel {
+  background: var(--dark);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  margin-top: var(--space-4);
+}
+
+.panel + .panel {
+  margin-top: var(--space-4);
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.panel-heading {
+  min-width: 0;
+}
+
+.panel-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.panel-desc {
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.panel-content {
+  min-width: 0;
+}
+
+.panel-footer {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+/* A horizontal row of badges (modal headers, card headers). */
+.badge-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* ---------------------------------------------------------------- key/value */
+
+/* Two key/value groups stacked inside one panel (system status + server). */
+.kv + .kv {
+  margin-top: var(--space-5);
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: minmax(120px, 168px) 1fr;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.kv dt {
+  color: var(--subtle);
+  font-size: var(--text-xs);
+}
+
+.kv dd {
+  margin: 0;
+  color: var(--white);
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* ---------------------------------------------------------------- states (§22–§24) */
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  text-align: center;
+  padding: var(--space-8) var(--space-6);
+  margin: var(--space-4) 0;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+}
+
+/* Loading, empty and error are visually distinct from each other. */
+.state-loading {
+  border-style: solid;
+}
+
+.state-error {
+  border-style: solid;
+  border-color: var(--error-line);
+  background: color-mix(in srgb, var(--error) 5%, transparent);
+}
+
+.state-title {
+  font-weight: 600;
+  color: var(--white);
+  font-size: var(--text-sm);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.state-error .state-title {
+  color: var(--error-text);
+}
+
+.state-msg {
+  font-size: var(--text-sm);
+  max-width: 460px;
+}
+
+.state-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.state .mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--subtle);
+}
+
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--cyan);
+  border-radius: var(--radius-circle);
+  animation: spin 720ms linear infinite;
+}
+
+/* ---------------------------------------------------------------- modal (§25) */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay);
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  z-index: 60;
+  animation: fade var(--normal) var(--ease);
+  overflow-y: auto;
+}
+
+.modal {
+  width: 100%;
+  max-width: 460px;
+  background: var(--dark);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  animation: rise var(--medium) var(--ease);
+}
+
+.modal-wide {
+  max-width: 620px;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-title {
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.modal-close {
+  background: none;
+  border: none;
+  color: var(--subtle);
+  font-size: var(--text-xl);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.modal-close:hover {
+  color: var(--white);
+}
+
+.modal-body {
+  padding: var(--space-5);
+}
+
+
+/* ---------------------------------------------------------------- toast (§26) */
+
+.toasts {
+  position: fixed;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  z-index: 80;
+}
+
+.toast {
+  min-width: 260px;
+  max-width: 360px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--cyan);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  box-shadow: var(--shadow);
+  animation: rise var(--medium) var(--ease);
+}
+
+.toast.success { border-left-color: var(--success); }
+.toast.error { border-left-color: var(--error); }
+.toast.warning { border-left-color: var(--warning); }
+.toast.info { border-left-color: var(--info); }
+
+.toast-title {
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+
+.toast-msg {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+/* ---------------------------------------------------------------- log list (§22) */
+
+/* Dense technical rows: audit trails and event streams. Monospace, severity-coloured. */
+.log-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.log-row {
+  display: grid;
+  grid-template-columns: 84px 92px 1fr;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+}
+
+.log-row:last-child {
+  border-bottom: none;
+}
+
+.log-row:nth-child(odd) {
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
+}
+
+.log-time { color: var(--subtle); }
+.log-kind { font-weight: 500; color: var(--white); }
+.log-kind.is-error { color: var(--error); }
+.log-kind.is-warning { color: var(--warning); }
+.log-kind.is-success { color: var(--success); }
+.log-detail { color: var(--muted); word-break: break-word; }
+
+/* ---------------------------------------------------------------- sub-section */
+
+/* A division INSIDE one panel or modal — never another nested card. */
+.sub-section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+}
+
+.sub-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.sub-title {
+  font-size: var(--text-3xs);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--subtle);
+  margin-bottom: var(--space-3);
+}
+
+/* ---------------------------------------------------------------- access plans */
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+
+.plan-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--white);
+  font-family: var(--font-ui);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.plan-btn:hover {
+  border-color: var(--cyan);
+  background: var(--surface-2);
+}
+
+.plan-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.plan-btn-title {
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+
+.plan-btn-sub {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+/* ---------------------------------------------------------------- file picker */
+
+.file-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.file-list {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.file-empty {
+  color: var(--subtle);
+  font-size: var(--text-xs);
+}
+
+.file-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 6px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--black);
+  font-size: var(--text-sm);
+}
+
+.file-check {
+  color: var(--success);
+  font-weight: 700;
+}
+
+.file-size {
+  margin-left: auto;
+  color: var(--subtle);
+  font-size: var(--text-2xs);
+  font-family: var(--font-mono);
+}
+
+
+/* ---------------------------------------------------------------- keyframes */
+
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+/* ------------------------------------------------------------------ tabs */
+
+/*
+ * A page's tab strip: one tablist above the panels it controls.
+ *
+ * Wide screens are the canonical layout, so the strip never collapses into a menu. On a
+ * narrow viewport it scrolls horizontally instead, which needs no breakpoint and keeps
+ * every tab reachable — the console has no layout media queries by design.
+ */
+/* ------------------------------------------------------------------ tabs
+   ONE tab strip (`components/tabs.js`) for Profiles, Sessions and Proxies.
+
+   A tab is a real `role="tab"` button inside a `role="tablist"`, and the panel it controls is its
+   `role="tabpanel"`. The SELECTED tab is stated three ways — `aria-selected`, a raised surface and a
+   heavier weight — so selection is never a colour-only signal. Wide screens are the canonical layout,
+   so the strip never collapses into a menu; it scrolls horizontally instead, which needs no
+   breakpoint and keeps every tab reachable. */
+
+.tabs {
+  display: inline-flex;
+  gap: var(--tabs-gap);
+  padding: var(--space-1);
+  margin-bottom: var(--space-4);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  border: var(--border-width) solid var(--tabs-border);
+  border-radius: var(--radius-lg);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  height: 0;
+}
+
+.tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tab-h);
+  padding: 0 var(--tab-pad-x);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--tab-color);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--fast) var(--ease),
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+.tab .tab-icon {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  margin: 0;
+  color: currentColor;
+}
+
+.tab:hover {
+  color: var(--tab-color-hover);
+}
+
+.tab:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: calc(-1 * var(--focus-offset));
+}
+
+/* Selected — whether the component stated it with the attribute (the accessible truth) or a page kept
+   a legacy `.is-active` class. */
+.tab.is-active,
+.tab[aria-selected='true'] {
+  background: var(--bg-elevated);
+  border-color: var(--accent-line);
+  color: var(--tab-color-active);
+}
+
+/* A count inside a tab (e.g. "Variables 3"). */
+.tab-count {
+  margin-left: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--badge-radius);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-panels {
+  display: block;
+}
+
+.tab-panel {
+  display: block;
+}
+
+/* ---------------------------------------------------------------- switch */
+
+/*
+ * A custom switch over a native checkbox: the input stays the source of truth and the
+ * track and thumb mirror it through `+` sibling selectors, so the painted state can never
+ * disagree with the control's real state.
+ */
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.switch-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.switch-track {
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  transition:
+    background var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+.switch-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-circle);
+  background: var(--muted);
+  transition:
+    transform var(--normal) var(--ease),
+    background var(--normal) var(--ease);
+}
+
+.switch-input:checked + .switch-track {
+  background: var(--cyan);
+  border-color: var(--cyan);
+}
+
+.switch-input:checked + .switch-track .switch-thumb {
+  background: var(--black);
+  transform: translateX(16px);
+}
+
+.switch-input:focus-visible + .switch-track {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.switch-input:disabled + .switch-track {
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   SEGMENTED CHOICE (`components/choice.js`)
+   --------------------------------------------------------------------------
+   Two or three mutually exclusive options shown side by side, with the
+   selected one's explanation underneath. The inputs are NATIVE radios inside
+   labels: keyboard, focus order and `aria-checked` are the platform's, and
+   this block only draws them as segments.
+   ========================================================================== */
+
+.choice-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.choice-label {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.choice-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.choice-option:hover {
+  border-color: var(--border-strong);
+}
+
+/* The SELECTED segment is marked on its own box too, so the choice reads at a glance — `:has()` is
+   supported by the Chrome this client drives. */
+.choice-option:has(.choice-input:checked) {
+  border-color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 10%, transparent);
+}
+
+/* The radio itself is the state: it stays visible, because a segment that only changes colour is a
+   choice a colour-blind operator cannot read. */
+.choice-input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+
+.choice-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.choice-title {
+  color: var(--white);
+  font-size: var(--text-sm);
+}
+
+/* The CHOSEN segment is marked by its own outline, next to the radio dot. */
+.choice-input:checked + .choice-text .choice-title {
+  color: var(--cyan);
+}
+
+.choice-input:checked + .choice-text {
+  font-weight: 600;
+}
+
+.choice-input:focus-visible + .choice-text {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.choice-input:disabled + .choice-text {
+  opacity: 0.5;
+}
+
+.choice-hint {
+  margin: 0;
+  color: var(--subtle);
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+/* The one pulse: a loading badge's dot, and any "working" indicator that is not a spinner. */
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+

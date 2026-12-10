@@ -1,0 +1,894 @@
+/* ==========================================================================
+   Pages — the local client's own layout
+   --------------------------------------------------------------------------
+   `tokens.css`, `base.css`, `layout.css` and `components.css` are the IFY
+   cPanel design system, shared with the main server's cPanel so the two
+   surfaces look like one product family. This file holds ONLY what the local
+   CLIENT needs and the admin panel does not:
+
+     - the sidebar footer (runtime identity, not an admin identity)
+     - data tables (proxies, payload versions, messages)
+     - the manifest-driven variable form
+     - message content blocks
+
+   Nothing here introduces a new colour, size or radius: every value is a token.
+   ========================================================================== */
+
+/* ------------------------------------------------------- runtime identity */
+
+.sidebar-foot {
+  margin-top: auto;
+  padding: var(--space-3) var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+  color: var(--subtle);
+  font-size: var(--text-2xs);
+  line-height: 1.6;
+}
+
+.sidebar-foot strong {
+  display: block;
+  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* A sidebar whose content can outgrow the viewport scrolls INSIDE the shell. */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+/* -------------------------------------------------------------- toolbars */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+
+.toolbar-spacer {
+  flex: 1 1 auto;
+}
+
+/* ----------------------------------------------------------- data tables */
+
+/*
+ * A table scrolls in its own box (never the page), and the header stays put while
+ * the body scrolls. `--table-max` is set per usage so a long list cannot push the
+ * rest of the page out of the viewport.
+ */
+.table-wrap {
+  max-height: var(--table-max, 320px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--dark);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.data-table th,
+.data-table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.data-table tbody tr:hover td {
+  background: var(--surface);
+}
+
+.data-table td.actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.data-table td.actions .btn + .btn {
+  margin-left: var(--space-1);
+}
+
+.data-table .mono {
+  font-size: var(--text-xs);
+}
+
+.cell-sub {
+  display: block;
+  color: var(--subtle);
+  font-size: var(--text-2xs);
+  margin-top: 2px;
+}
+
+/* --------------------------------------------------------------- metrics */
+
+/* A dense row of runtime numbers — the dashboard's only "chart". */
+.metric-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
+}
+
+/* ------------------------------------------------------- variable form */
+
+.var-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  background: var(--dark);
+}
+
+.var-group + .var-group {
+  margin-top: var(--space-3);
+}
+
+.var-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  color: var(--white);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.var-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(180px, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.var-row + .var-row {
+  border-top: 1px dashed var(--border);
+}
+
+.var-row.invalid .input {
+  border-color: var(--error);
+}
+
+.var-path {
+  min-width: 0;
+}
+
+.var-path code {
+  display: block;
+  color: var(--white);
+  font-size: var(--text-xs);
+  word-break: break-all;
+}
+
+.var-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--subtle);
+  font-size: var(--text-2xs);
+}
+
+.var-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* ------------------------------------------------- selected profile (read-only context) */
+
+/*
+ * PROFILE SELECTION IS NOT A CARD ACTION. A profile is chosen by opening its Variables, so the CARD
+ * carries no selected state at all — the selection is stated once, as a fact, on the Variables tab.
+ * What remains here is that read-only context bar, and the slot the Google badge/control paints into.
+ */
+
+.profile-card .profile-auth,
+.profile-card .profile-auth-badge {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.profile-context {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.profile-context .context-label {
+  color: var(--subtle);
+  font-size: var(--text-3xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.profile-context .context-value {
+  color: var(--white);
+  font-size: var(--text-sm);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.profile-context .context-meta {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  overflow-wrap: anywhere;
+}
+
+/* -------------------------------------------------------------- messages */
+
+.message-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 340px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.message-item {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) 1fr auto;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--white);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.message-item:hover {
+  background: var(--surface);
+}
+
+.message-item:last-child {
+  border-bottom: 0;
+}
+
+.message-from {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-date {
+  color: var(--subtle);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+/* An email body is UNTRUSTED text: rendered as pre-wrapped text, never as markup. */
+.message-body {
+  max-height: 380px;
+  overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--black);
+  color: var(--white);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* --------------------------------------------------------- json previews */
+
+.code-block {
+  max-height: 300px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--black);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre;
+}
+
+/* --------------------------------------------------------------- notices */
+
+/* An inline explanation that is not an error and not decoration: it says WHY. */
+.notice {
+  padding: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--info);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.notice.is-warning {
+  border-left-color: var(--warning);
+}
+
+.notice.is-error {
+  border-left-color: var(--error);
+}
+
+/* ------------------------------------------------------------ page grid */
+
+/* Two panels side by side where the content is genuinely paired (settings + status). */
+.page-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+/* The gate owns the whole screen, so it supplies the air the shell takes from its layout: the
+   sub-line needs room above the label, and the key field needs the row it shares with the
+   show/hide control. */
+.login-card .login-sub {
+  margin-bottom: var(--space-5);
+}
+
+.login-card .field .form-actions {
+  margin-top: 0;
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.login-card .field .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The one spinner the login card shows sits beside its button, not above it. */
+.login-card .form-actions .spinner {
+  margin-left: var(--space-2);
+}
+
+/* ---------------------------------------------------------------- proxies paste */
+/*
+ * THE PASTED LIST, and the lines a refusal names.
+ *
+ * The textarea is the page's one input, so it gets room, a monospace face (a proxy line is machine text)
+ * and the shared focus ring. The problem list is a real list: every refusal is ONE line, numbered by the
+ * line it came from, so an operator can fix the paste instead of guessing at it.
+ */
+
+.proxy-paste {
+  display: block;
+  width: 100%;
+  min-height: calc(var(--control-h) * 6);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-loose);
+  resize: vertical;
+  tab-size: 2;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+.proxy-paste:focus {
+  outline: none;
+  border-color: var(--focus-color);
+  box-shadow: var(--focus-shadow);
+}
+
+/* A refusal reads as a list of lines, never as one paragraph of prose. */
+.proxy-problems {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-8);
+  border: var(--border-width) solid var(--error-line);
+  border-radius: var(--radius-md);
+  background: var(--error-soft);
+  color: var(--error-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.proxy-problems li + li {
+  margin-top: var(--space-1);
+}
+
+/* ------------------------------------------- date & time picker (type: "datetime")
+ *
+ * ONE control for the declarations whose type is `datetime`: a month calendar, the selected days, and each
+ * day's own TIME SELECTOR (an hour grid beside a minute grid - nothing is typed).
+ *
+ * THE LAYOUT ADAPTS BY ITSELF, and that is the point of `auto-fit` here: two columns when the space allows
+ * them (a wide dialog, the Variables page), one column when it does not (a narrow dialog, a small window).
+ * No calendar cell is ever squeezed below its readable size.
+ *
+ * Every colour, size, radius and space is a token - the picker has no palette of its own.
+ */
+
+.dtp {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+  min-width: 0;
+}
+
+.dtp-calendar {
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+
+.dtp-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.dtp-title {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  color: var(--text-strong);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.dtp-nav {
+  min-width: var(--control-h-sm);
+  padding: 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1;
+}
+
+.dtp-weekdays,
+.dtp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.dtp-weekday {
+  padding-bottom: var(--space-1);
+  color: var(--text-subtle);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+/* A day is a BUTTON, so it is reachable and pressable; the selected one is marked by its surface, its
+   border AND its weight, never by colour alone. A cell keeps a real target height in every column. */
+.dtp-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  padding: 0;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.dtp-day.is-blank {
+  visibility: hidden;
+}
+
+.dtp-day:hover:not(.is-blank) {
+  background: var(--surface-hover);
+}
+
+.dtp-day:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.dtp-day.is-selected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft-strong);
+  color: var(--accent-strong);
+  font-weight: var(--weight-semibold);
+}
+
+/* TODAY is marked, so the boundary of the window is visible rather than something to work out. */
+.dtp-day.is-today:not(.is-selected) {
+  border-color: var(--border-strong);
+  color: var(--text-strong);
+  font-weight: var(--weight-semibold);
+}
+
+/* A DAY BEFORE TODAY: disabled, and visibly so — muted, no hover, and a cursor that says why. It is also
+   `disabled` and `aria-disabled`, so no click, key or script can select it. */
+.dtp-day:disabled,
+.dtp-day.is-past {
+  border-color: transparent;
+  background: transparent;
+  color: var(--disabled);
+  cursor: not-allowed;
+}
+
+.dtp-day:disabled:hover,
+.dtp-day.is-past:hover {
+  background: transparent;
+}
+
+.dtp-day:disabled:focus-visible,
+.dtp-day.is-past:focus-visible {
+  outline: none;
+}
+
+/* A TIME THAT HAS PASSED on today: the same courtesy at the selector's own cells. */
+.dtp-part:disabled,
+.dtp-part.is-past {
+  background: transparent;
+  color: var(--disabled);
+  cursor: not-allowed;
+}
+
+.dtp-part:disabled:hover,
+.dtp-part.is-past:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* WHAT A STORED VALUE LOST when it was loaded — stated, never silent. */
+.dtp-stale {
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--warning-line);
+  border-left: 2px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning-text);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+}
+
+.dtp-selection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dtp-list-head {
+  color: var(--text-subtle);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dtp-required {
+  color: var(--warning-text);
+  font-size: var(--text-2xs);
+}
+
+.dtp-empty {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+
+.dtp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* ONE selected day, and everything that belongs to it. The day being edited states itself with its border,
+   so the operator can see which day the selector under it belongs to. */
+.dtp-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.dtp-item.is-editing {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
+.dtp-item-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dtp-item-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.dtp-item-day {
+  color: var(--text-strong);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.dtp-item-iso {
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.dtp-times {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.dtp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-left: var(--space-2);
+  border: var(--border-width) solid var(--accent-line);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.dtp-chip-time {
+  letter-spacing: 0.04em;
+}
+
+.dtp-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-circle);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dtp-chip-remove:hover {
+  background: var(--accent-soft-strong);
+}
+
+.dtp-chip-remove:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
+/* A day with no times is a whole day, and it says so instead of looking unfinished. */
+.dtp-whole {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+
+.dtp-item-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dtp-note {
+  color: var(--error-text);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+}
+
+/* ------------------------------------------------------------ the time selector
+ *
+ * Two grids side by side - the hours in four columns, the minutes in six - with the exact `HH:MM` printed
+ * above them and the two actions below. The minute grid is bounded and scrolls on its own, so ALL sixty
+ * minutes are offered without turning the dialog into a column of buttons, and no cell is ever compressed.
+ */
+
+.dtp-clock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+
+.dtp-clock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dtp-clock-title {
+  color: var(--text-subtle);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dtp-clock-preview {
+  padding: 2px var(--space-2);
+  border: var(--border-width) solid var(--accent-line);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0.08em;
+}
+
+.dtp-clock-preview.is-empty {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text-subtle);
+}
+
+.dtp-clock-cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.dtp-clock-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.dtp-clock-label {
+  color: var(--text-subtle);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dtp-parts {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dtp-parts-hour {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dtp-parts-minute {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  max-height: calc(var(--control-h-sm) * 5 + 8px);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.dtp-part {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h-sm);
+  padding: 0;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.dtp-part:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.dtp-part:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.dtp-part.is-chosen {
+  border-color: var(--accent-line);
+  background: var(--accent-soft-strong);
+  color: var(--accent-strong);
+  font-weight: var(--weight-semibold);
+}
+
+.dtp-clock-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+}
+
+.dtp-clock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

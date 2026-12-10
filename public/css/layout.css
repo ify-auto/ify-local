@@ -1,0 +1,464 @@
+/* ==========================================================================
+   Layout — application shell and login (§13)
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- shell */
+
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w) 1fr;
+  grid-template-rows: 1fr;
+  height: 100vh;
+  padding-top: var(--topbar-h);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.brand-mark {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+
+/* The IFY wordmark is set in type rather than re-drawn, per KIT.md: the parent
+   brand is presented as a logo tile plus its name, and the product in context
+   is a separate element beside it. */
+.brand-logo {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.brand-name {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-size: var(--text-md);
+  color: var(--white);
+}
+
+.brand-caption {
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------- product context */
+
+/* One product of the IFY family is in context at a time. The switcher is a
+   custom control — a button plus a listbox — never a native <select>, so the
+   presentation stays inside the IFY design system. */
+.product-switch {
+  position: relative;
+  padding-left: var(--space-5);
+  border-left: 1px solid var(--border);
+}
+
+.product-button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--white);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease);
+}
+
+.product-button:hover {
+  border-color: var(--border-strong);
+}
+
+.product-swatch {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: var(--radius-circle);
+  background: var(--muted);
+}
+
+.product-swatch.is-blsiy {
+  background: var(--product-blsiy);
+}
+
+.product-swatch.is-tlsify {
+  background: var(--product-tlsify);
+}
+
+.product-swatch.is-vfsify {
+  background: var(--product-vfsify);
+}
+
+.product-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.product-caret {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
+}
+
+.product-menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: var(--space-5);
+  min-width: 236px;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  z-index: 60;
+}
+
+.product-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.product-option:hover {
+  background: var(--surface-2);
+  color: var(--white);
+}
+
+.product-option.is-current {
+  color: var(--white);
+}
+
+.product-option .product-swatch {
+  margin-top: var(--space-1);
+}
+
+.product-option-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.product-option-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.product-option-desc {
+  color: var(--subtle);
+  font-size: var(--text-xs);
+}
+
+.admin-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.admin-chip .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-circle);
+  background: var(--success);
+}
+
+/* ---------------------------------------------------------------- sidebar */
+
+.sidebar {
+  position: fixed;
+  top: var(--topbar-h);
+  left: 0;
+  bottom: 0;
+  width: var(--sidebar-w);
+  padding: var(--space-4) var(--space-3);
+  background: var(--dark);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.sidebar-foot {
+  margin-top: var(--space-6);
+  padding: var(--space-3) var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-2xs);
+  color: var(--subtle);
+}
+
+.sidebar-foot .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  background: var(--success);
+}
+
+.sidebar-foot .dot.offline {
+  background: var(--error);
+}
+
+.sidebar-foot .version {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- top bar */
+
+.topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--topbar-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 0 var(--space-5);
+  background: var(--overlay);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  z-index: 40;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.topbar .brand-name {
+  white-space: nowrap;
+}
+
+.topbar-context {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-5);
+  border-left: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.topbar-context .crumb {
+  color: var(--white);
+  font-weight: 600;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.nav-section {
+  margin: var(--space-3) var(--space-2) var(--space-2);
+  font-size: var(--text-3xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  margin: .5rem 0;
+  border-radius: var(--radius-md);
+  border-left: 2px solid transparent;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+
+.nav-item:hover {
+  background: var(--surface);
+  color: var(--white);
+}
+
+.nav-item.active {
+  background: var(--surface);
+  border-left-color: var(--cyan);
+  color: var(--white);
+}
+
+.nav-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--subtle);
+}
+
+.nav-item:hover .nav-icon {
+  color: var(--muted);
+}
+
+.nav-item.active .nav-icon {
+  color: var(--cyan);
+}
+
+/* The unread count on the Notifications entry: a small pill, right-aligned, hidden at zero. */
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--cyan);
+  color: var(--dark);
+  font-size: var(--text-3xs);
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------- content */
+
+.content {
+  grid-column: 2;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: var(--space-6) var(--space-8) var(--space-8);
+  overflow-y: auto;
+}
+
+/* ------------------------------------------------------------ page header */
+
+.page-header {
+  margin-bottom: var(--space-6);
+}
+
+.page-eyebrow {
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--cyan);
+  margin-bottom: var(--space-2);
+}
+
+.page-title {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.page-desc {
+  margin-top: var(--space-2);
+  color: var(--muted);
+  max-width: 680px;
+}
+
+.page-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  flex-wrap: wrap;
+}
+
+/* ---------------------------------------------------------------- login */
+
+.login-screen {
+  min-height: 100vh;
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  overflow-y: auto;
+  background:
+    radial-gradient(
+      1200px 600px at 50% -10%,
+      color-mix(in srgb, var(--accent) 8%, transparent),
+      transparent 60%
+    ),
+    var(--black);
+}
+
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--dark);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-8);
+  box-shadow: var(--shadow);
+}
+
+.login-head {
+  text-align: center;
+  margin-bottom: var(--space-6);
+}
+
+.login-head .brand-mark {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto var(--space-3);
+}
+
+/* The same shipped IFY logo tile the shell uses, one size up and centred above the wordmark. */
+.login-head .brand-logo {
+  display: block;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto var(--space-3);
+}
+
+.login-title {
+  font-size: var(--text-lg);
+  font-weight: 650;
+}
+
+.login-sub {
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

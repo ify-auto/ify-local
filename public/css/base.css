@@ -1,0 +1,111 @@
+/* ==========================================================================
+   Base — element defaults, focus, scrollbars, utilities
+   ========================================================================== */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--black);
+  color: var(--white);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+  height: 100%;
+}
+
+/*
+ * The `hidden` attribute must always win.
+ *
+ * The user-agent rule is `[hidden] { display: none }`, but any author rule that sets
+ * `display` overrides it — and the login screen sets `display: grid`. Without this, a
+ * hidden `#login` stayed in the layout as a full-viewport block, which is exactly why
+ * the login screen remained reachable after authentication.
+ */
+[hidden] {
+  display: none !important;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--cyan);
+  text-decoration: none;
+}
+
+/* Machine-generated values look technical (§08). */
+code,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  letter-spacing: 0.02em;
+}
+
+/* Visible, accessible keyboard focus everywhere (§35) — ONE ring, from the focus tokens. */
+:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-sm);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+  color: var(--text-strong);
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--black);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+
+/* A muted dash standing in for an absent value. */
+.empty-value {
+  color: var(--subtle);
+  font-family: var(--font-mono);
+}
+
+/*
+ * Honour reduced motion (§57, §56). This is an accessibility rule, not a layout
+ * breakpoint: the console is desktop-only, and this only stills the subtle activity
+ * animations for users who ask for that.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

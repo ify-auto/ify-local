@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+
+# Local runtime state: the SQLite database, downloaded payloads, the browser profile directory,
+# exported proxy documents and the local log. None of it is source, and the database can contain a
+# client's own payload values.
+data/
+.tmp-*/
+
+# Local configuration. A bare `.env` already matches at any depth; the explicit **/ keeps that intent.
+**/.env
+**/.env.*
+!**/.env.example
+
+# Test scratch output
+*.out
+*.err
+
+# Private signing keys and any secret this repository might grow. The PUBLIC trusted-key module
+# (`keys/trusted-signing-keys.js`) is deliberately NOT ignored: clients verify against it.
+**/keys/*.pem
+**/keys/*.key
+
+# Payload development trees and logs are never source.
+__*/
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db

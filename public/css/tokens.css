@@ -1,0 +1,343 @@
+/* ==========================================================================
+   IFY design tokens — BLSIFY Admin cPanel
+   --------------------------------------------------------------------------
+   IFY is the parent brand. BLSIFY is one product inside the IFY product
+   family (alongside the TLS and VFS products), so the console is branded IFY
+   and the product in context is shown as a chip — the platform is never
+   renamed to a product.
+
+   This file is the single source of truth for the visual identity. Every
+   component reads a token, never a raw hex and never an off-grid number, so a
+   brand change is a change to this file alone.
+
+   Palette source: assets/brand/KIT.md (ify-navy, waypoint-teal, warm-white,
+   slate, pale-teal, alert-amber), reconciled with the workspace reference
+   supplied for this phase. Navy stays dominant, teal stays the restrained
+   accent, and the dark surfaces are navy-tinted rather than neutral grey so
+   the shell reads as IFY rather than as a generic console.
+
+   HOW THE FILE IS ORGANISED (and the rule that keeps it honest):
+     1. BRAND      — the KIT.md palette, byte-for-byte. Never edited here.
+     2. SURFACES   — the project's navy-tinted elevations and lines.
+     3. TEXT       — one hierarchy.
+     4. ACCENT     — the one interactive accent, plus its soft/line variants.
+     5. SEMANTIC   — success / warning / error / info / idle / disabled, each
+                     with a text, soft-surface and line variant.
+     6. TYPE · SPACE · RADIUS · BORDERS · SHADOWS · FOCUS · MOTION · LAYERS.
+     7. COMPONENT  — dimensions and per-component tokens (card shell, gallery).
+   A component reads a token; it never invents a hex, a radius or a gap.
+   ========================================================================== */
+
+:root {
+  /* ---- 1. IFY parent-brand palette (KIT.md, verbatim) ------------------ */
+  --ify-navy: #102b4e; /* primary brand colour, headings, primary buttons */
+  --ify-teal: #168c8c; /* waypoint teal — accent on light surfaces */
+  --ify-teal-bright: #39b8b1; /* the same accent, lifted for dark surfaces */
+  --ify-warm-white: #fbf8f5; /* authorised light background */
+  --ify-slate: #475569; /* authorised body text on light */
+  --ify-pale-teal: #e8f4f2; /* helpful / success surface */
+  --ify-amber: #a65b00; /* important notice */
+
+  /* ---- 2. Surfaces (elevation 0 → 3, navy-tinted) ---------------------- */
+  --black: #0b1421; /* level 0 — application background */
+  --dark: #0e1928; /* level 1 — sidebar and cards */
+  --surface: #111f30; /* level 2 — elevated surface */
+  --surface-2: #16263a; /* level 3 — secondary elevated surface */
+  --surface-hover: color-mix(in srgb, var(--surface-2) 82%, var(--dark));
+  --surface-sunken: color-mix(in srgb, var(--black) 72%, var(--dark));
+  --overlay: color-mix(in srgb, var(--black) 82%, transparent);
+
+  /* Semantic aliases, so a component may say WHAT a surface is for. */
+  --bg: var(--black);
+  --bg-elevated: var(--dark);
+  --bg-raised: var(--surface);
+  --bg-overlay: var(--overlay);
+
+  /* ---- Lines ----------------------------------------------------------- */
+  --border: #23354a;
+  --border-strong: #35506e;
+  --border-subtle: color-mix(in srgb, var(--border) 62%, transparent);
+  --border-width: 1px;
+  --border-width-strong: 2px;
+
+  /* ---- 3. Text --------------------------------------------------------- */
+  --white: #edf3f8; /* primary text (the project's on-dark white) */
+  --muted: #94a6b9; /* secondary text */
+  --subtle: #64788f; /* tertiary text, metadata keys */
+  --text-strong: var(--white);
+  --text: var(--white);
+  --text-muted: var(--muted);
+  --text-subtle: var(--subtle);
+  --text-inverse: var(--ify-navy);
+
+  /* ---- 4. Brand accents ------------------------------------------------ */
+  --cyan: var(--ify-teal-bright); /* the single interactive accent */
+  --accent: var(--cyan);
+  --accent-strong: color-mix(in srgb, var(--cyan) 82%, var(--ify-warm-white));
+  --accent-deep: var(--ify-teal);
+  --accent-soft: color-mix(in srgb, var(--cyan) 12%, transparent);
+  --accent-soft-strong: color-mix(in srgb, var(--cyan) 22%, transparent);
+  --accent-line: color-mix(in srgb, var(--cyan) 38%, transparent);
+  --accent-text: var(--cyan);
+  --on-accent: var(--black); /* text on a filled accent surface */
+  --blue: #2f86c9;
+  --blue-deep: var(--ify-navy);
+  --brand-gradient: linear-gradient(135deg, var(--ify-teal-bright) 0%, var(--ify-navy) 100%);
+
+  /* ---- Product accents — one identity per IFY product ------------------ */
+  --product-blsiy: var(--ify-teal-bright); /* BLSIFY — browser automation */
+  --product-tlsify: #6cb6e8; /* TLSIFY — transport ledger */
+  --product-vfsify: #c9a86c; /* VFSIFY — visa file service */
+
+  /* ---- 5. Semantic state (tuned for the navy surfaces) ------------------
+     Each state answers three questions, so a component never mixes them up:
+       --<state>         the readable text/icon/mark colour
+       --<state>-soft    a translucent surface of that colour
+       --<state>-line    a translucent border of that colour
+     The resting tone is a text colour: soft/line are DERIVED, never second
+     hex values that could drift from it. */
+  --success: #6cc9a5;
+  --success-soft: color-mix(in srgb, var(--success) 12%, transparent);
+  --success-line: color-mix(in srgb, var(--success) 38%, transparent);
+  --success-text: #a9e3cd;
+  --warning: #e0ad63;
+  --warning-soft: color-mix(in srgb, var(--warning) 12%, transparent);
+  --warning-line: color-mix(in srgb, var(--warning) 40%, transparent);
+  --warning-text: #f3d3a3;
+  --error: #e17f7f;
+  --error-soft: color-mix(in srgb, var(--error) 12%, transparent);
+  --error-line: color-mix(in srgb, var(--error) 40%, transparent);
+  --error-text: #f2b9b9;
+  --info: #6cb6e8;
+  --info-soft: color-mix(in srgb, var(--info) 12%, transparent);
+  --info-line: color-mix(in srgb, var(--info) 38%, transparent);
+  --info-text: #a8d3f2;
+  --running: var(--ify-teal-bright);
+  --running-soft: color-mix(in srgb, var(--running) 12%, transparent);
+  --running-line: color-mix(in srgb, var(--running) 38%, transparent);
+  --idle: #94a6b9;
+  --idle-soft: color-mix(in srgb, var(--idle) 12%, transparent);
+  --idle-line: color-mix(in srgb, var(--idle) 32%, transparent);
+  --disabled: #4a5f77;
+  --disabled-soft: color-mix(in srgb, var(--disabled) 26%, transparent);
+  --disabled-line: color-mix(in srgb, var(--disabled) 46%, transparent);
+  --danger: var(--error); /* the destructive-action alias */
+  --danger-soft: var(--error-soft);
+  --danger-line: var(--error-line);
+
+  /* ---- 6a. Typography -------------------------------------------------- */
+  --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* Weights. A component picks one; headings are never `bold` by accident. */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Line heights: tight for display, normal for prose, loose for lists. */
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-loose: 1.65;
+
+  /* Type scale. Components pick a step; none invents a size. */
+  --text-3xs: 10px; /* section labels, metadata keys */
+  --text-2xs: 11px; /* status pills, eyebrow text */
+  --text-xs: 12px; /* secondary information, field labels */
+  --text-sm: 13px; /* body copy, card values, buttons */
+  --text-base: 14px; /* page body, form inputs */
+  --text-md: 15px; /* modal titles, brand name */
+  --text-lg: 18px; /* login title */
+  --text-xl: 20px; /* modal close glyph */
+  --text-2xl: 24px; /* page titles, metric values */
+
+  /* ---- 6b. Radius (controlled rounding, not SaaS pills) ---------------- */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+  --radius-circle: 50%;
+
+  /* ---- 6c. Spacing — the 4px grid -------------------------------------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ---- 6d. Motion — activity signalling only -------------------------- */
+  --fast: 120ms;
+  --normal: 180ms;
+  --medium: 240ms;
+  --slow: 360ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --transition-fast: var(--fast) var(--ease);
+  --transition-normal: var(--normal) var(--ease);
+  --transition-medium: var(--medium) var(--ease);
+  /* The one shimmer/spin cadence, so two indicators never beat at different speeds. */
+  --spin-duration: 720ms;
+  --shimmer-duration: 1.4s;
+
+  /* ---- 6e. Focus — ONE ring, on every interactive surface ------------- */
+  --focus-color: var(--accent);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --focus-ring: 0 0 0 var(--focus-width) var(--focus-color);
+  --focus-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+  --focus-outline: var(--focus-width) solid var(--focus-color);
+
+  /* ---- 6f. Elevation — restrained; glow means activity, not decoration - */
+  --shadow-inset: inset 0 1px 0 color-mix(in srgb, var(--white) 4%, transparent);
+  --shadow-xs: 0 1px 2px rgba(4, 10, 20, 0.4);
+  --shadow-sm: 0 4px 12px rgba(4, 10, 20, 0.28);
+  --shadow: 0 8px 24px rgba(4, 10, 20, 0.34);
+  --shadow-lg: 0 16px 40px rgba(4, 10, 20, 0.44);
+  --shadow-xl: 0 32px 64px -24px rgba(4, 10, 20, 0.9);
+  --glow: 0 0 24px rgba(57, 184, 177, 0.18);
+
+  /* ---- 6g. Layers — named once, so nothing guesses a z-index ---------- */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-dropdown: 50;
+  --z-modal: 60;
+  --z-toast: 80;
+
+  /* ---- Layout constants ----------------------------------------------- */
+  --topbar-h: 60px;
+  --sidebar-w: 240px;
+  --content-pad: var(--space-8); /* workspace edge padding */
+  --page-gap: var(--space-5); /* between a page's sections */
+  --section-gap: var(--space-6);
+
+  /* ---- 6h. Component dimensions --------------------------------------- *
+     Heights, paddings and gaps a component reads instead of hard-coding.
+     Sizes: sm (compact rows, card actions) · md (the default) · lg (a page's
+     primary action). Every control is at least 30px tall so it stays a
+     comfortable pointer target in a dense panel. */
+  --control-h: 36px;
+  --control-h-sm: 30px;
+  --control-h-lg: 42px;
+  --btn-h: var(--control-h);
+  --btn-h-sm: var(--control-h-sm);
+  --btn-h-lg: var(--control-h-lg);
+  --btn-pad-x: var(--space-4);
+  --btn-pad-x-sm: var(--space-3);
+  --btn-pad-x-lg: var(--space-5);
+  --btn-gap: var(--space-2);
+  --btn-radius: var(--radius-md);
+  --btn-icon-size: 15px;
+  --btn-icon-size-sm: 13px;
+  --input-h: var(--control-h);
+  --input-h-sm: var(--control-h-sm);
+  --input-pad-x: var(--space-3);
+  --badge-h: 20px;
+  --badge-pad-x: 9px;
+  --badge-gap: 6px;
+  --badge-dot: 6px;
+  --badge-radius: var(--radius-pill);
+  --tab-h: 38px;
+  --icon-sm: 14px;
+  --icon-md: 16px;
+  --icon-lg: 20px;
+  --panel-pad: var(--space-5);
+  --panel-radius: var(--radius-lg);
+  --field-gap: var(--space-4);
+  --state-pad-block: var(--space-8);
+  --state-pad-inline: var(--space-6);
+  --modal-width: 460px;
+  --modal-width-wide: 620px;
+  --toast-width-min: 260px;
+  --toast-width-max: 360px;
+  --control-disabled-opacity: 0.5;
+
+  /* ---- Shared card shell (Profiles · Sessions · Proxies) ----------------
+     ONE visual identity for every record card on the three client galleries.
+     The shell reads these; a page supplies content, never a colour or a size.
+     Structure: HEADER → BADGES → BODY → FOOTER, each optional and each a slot. */
+  --card-shell-bg: color-mix(in srgb, var(--surface) 68%, var(--dark));
+  --card-shell-border-width: 1px;
+  --card-shell-border-color: var(--border);
+  --card-shell-border: var(--card-shell-border-width) solid var(--card-shell-border-color);
+  --card-shell-radius: var(--radius-lg);
+  --card-shell-pad-block: var(--space-4);
+  --card-shell-pad-inline: var(--space-4);
+  /* Section spacing INSIDE the card: head → badges → body → foot. */
+  --card-shell-gap: var(--space-3);
+  --card-shell-head-gap: var(--space-3);
+  --card-shell-badges-gap: var(--space-2);
+  --card-shell-body-gap: var(--space-2);
+  --card-shell-foot-gap: var(--space-2);
+  --card-shell-foot-space: var(--space-3);
+  --card-shell-divider: color-mix(in srgb, var(--border) 62%, transparent);
+  /* The body's fields: label over value, one divider between fields. Kept tight — a card shows a
+     handful of facts, not a form. */
+  --card-shell-field-pad: 6px;
+  --card-shell-field-gap: var(--space-4);
+  --card-shell-field-label-gap: 1px;
+  /* Typography hierarchy: title → subtitle → label → value. */
+  --card-shell-title-size: var(--text-sm);
+  --card-shell-title-weight: 650;
+  --card-shell-title-color: var(--white);
+  --card-shell-subtitle-size: var(--text-2xs);
+  --card-shell-subtitle-color: var(--muted);
+  --card-shell-label-size: var(--text-3xs);
+  --card-shell-label-color: var(--subtle);
+  --card-shell-value-size: var(--text-xs);
+  --card-shell-value-color: var(--white);
+  --card-shell-text-color: var(--white);
+  /* Alignment: a head and a foot split into a start and an end strip. */
+  --card-shell-content-align: flex-start;
+  --card-shell-action-align: flex-end;
+  /* Interaction. */
+  --card-shell-hover-border: color-mix(in srgb, var(--cyan) 26%, var(--border));
+  --card-shell-hover-bg: color-mix(in srgb, var(--surface) 86%, transparent);
+  --card-shell-focus-ring: 0 0 0 2px color-mix(in srgb, var(--cyan) 42%, transparent);
+  /* The identity icon a card may carry in its header. */
+  --card-shell-icon-size: 30px;
+  --card-shell-icon-color: var(--cyan);
+  --card-shell-icon-bg: color-mix(in srgb, var(--cyan) 10%, var(--surface));
+  --card-shell-icon-border: color-mix(in srgb, var(--cyan) 18%, transparent);
+
+  /* ---- Responsive card galleries ----------------------------------------
+     `--card-gallery-min` is the narrowest a card may be; a page may raise it in
+     its own gallery modifier class, and the COLUMN COUNT then follows the width.
+     The rows one page shows (two) is a JS constant — `ROWS_PER_PAGE` in
+     js/components/gallery.js — because pagination is measured, not styled. */
+  --card-gallery-gap: var(--space-3);
+  --card-gallery-min: 248px;
+
+  /* ---- Shared tab strip (`components/tabs.js`) -------------------------
+     ONE strip for Profiles, Sessions and Proxies: a row of tabs over the
+     panels it controls. The selected tab is marked by its border AND its
+     weight, never by colour alone. */
+  --tabs-gap: var(--space-1);
+  --tabs-border: var(--border);
+  --tabs-underline: var(--border-width-strong);
+  --tab-color: var(--muted);
+  --tab-color-hover: var(--white);
+  --tab-color-active: var(--white);
+  --tab-indicator: var(--accent);
+  --tab-pad-y: var(--space-2);
+  --tab-pad-x: var(--space-3);
+
+  /* ---- Shared status badge (`components/badge.js`) --------------------- */
+  --badge-font-size: var(--text-2xs);
+  --badge-font-weight: var(--weight-semibold);
+  --badge-letter-spacing: 0.05em;
+
+  /* ---- Shared page rhythm (every page) --------------------------------- */
+  --page-header-gap: var(--space-4);
+  --page-title-size: var(--text-2xl);
+  --page-title-weight: var(--weight-semibold);
+  --page-desc-size: var(--text-sm);
+  --page-desc-color: var(--muted);
+  --eyebrow-size: var(--text-3xs);
+  --eyebrow-color: var(--subtle);
+}

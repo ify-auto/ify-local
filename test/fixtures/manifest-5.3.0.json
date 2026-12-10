@@ -1,0 +1,339 @@
+{
+  "id": "blsify",
+  "version": "5.3.0",
+  "engine": "1.0.0",
+  "schema": {
+    "variables": {
+      "account": {
+        "email": {
+          "type": "string",
+          "required": true
+        },
+        "password": {
+          "type": "string",
+          "required": true
+        }
+      },
+      "watcher": {
+        "minute": {
+          "type": "number",
+          "required": true
+        },
+        "second": {
+          "type": "number",
+          "required": true
+        }
+      },
+      "applicant": {
+        "location": {
+          "type": "object",
+          "required": true,
+          "enum": [
+            {
+              "label": "Agadir",
+              "value": {
+                "value": 2,
+                "type": "hub"
+              }
+            },
+            {
+              "label": "Casablanca-Embassy",
+              "value": {
+                "value": 7,
+                "type": "hub"
+              }
+            },
+            {
+              "label": "Casablanca-Vac",
+              "value": {
+                "value": 6,
+                "type": "hub"
+              }
+            },
+            {
+              "label": "Nador",
+              "value": {
+                "value": 3,
+                "type": "hub"
+              }
+            },
+            {
+              "label": "Rabat",
+              "value": {
+                "value": 1,
+                "type": "hub"
+              }
+            },
+            {
+              "label": "Tangier",
+              "value": {
+                "value": 4,
+                "type": "hub"
+              }
+            },
+            {
+              "label": "Tetuan",
+              "value": {
+                "value": 5,
+                "type": "hub"
+              }
+            }
+          ]
+        },
+        "visaType": {
+          "type": "object",
+          "required": true,
+          "enum": [
+            {
+              "label": "National Visa",
+              "value": {
+                "value": 1,
+                "code": "NAT"
+              },
+              "under": {
+                "country": 1
+              }
+            },
+            {
+              "label": "Schengen Visa",
+              "value": {
+                "value": 2,
+                "code": "SCHE"
+              },
+              "under": {
+                "country": 1
+              }
+            }
+          ]
+        },
+        "visaCategory": {
+          "type": "string",
+          "required": true,
+          "readOnly": true,
+          "enum": [
+            {
+              "label": "First time",
+              "value": "First time",
+              "under": {
+                "visaType": [
+                  1,
+                  2
+                ]
+              }
+            }
+          ]
+        },
+        "visaSubType": {
+          "type": "object",
+          "required": true,
+          "enum": [
+            {
+              "label": "Schengen Visa",
+              "value": {
+                "value": 2,
+                "code": "SCH"
+              },
+              "under": {
+                "location": 2,
+                "visaType": 2
+              }
+            },
+            {
+              "label": "National Visa",
+              "value": {
+                "value": 15,
+                "code": "NAT"
+              },
+              "under": {
+                "location": 7,
+                "visaType": 1
+              }
+            },
+            {
+              "label": "Family Reunification Visa",
+              "value": {
+                "value": 8,
+                "code": "FRV"
+              },
+              "under": {
+                "location": 6,
+                "visaType": 1
+              }
+            },
+            {
+              "label": "Student Visa",
+              "value": {
+                "value": 3,
+                "code": "STUV"
+              },
+              "under": {
+                "location": 6,
+                "visaType": 1
+              }
+            },
+            {
+              "label": "Work Visa",
+              "value": {
+                "value": 23,
+                "code": "WORK"
+              },
+              "under": {
+                "location": 6,
+                "visaType": 1
+              }
+            },
+            {
+              "label": "Casa 1",
+              "value": {
+                "value": 41,
+                "code": "CASA1"
+              },
+              "under": {
+                "location": 6,
+                "visaType": 2
+              }
+            },
+            {
+              "label": "Casa 2",
+              "value": {
+                "value": 42,
+                "code": "CASA2"
+              },
+              "under": {
+                "location": 6,
+                "visaType": 2
+              }
+            },
+            {
+              "label": "Schengen Visa",
+              "value": {
+                "value": 2,
+                "code": "SCH"
+              },
+              "under": {
+                "location": 3,
+                "visaType": 2
+              }
+            },
+            {
+              "label": "Student Visa",
+              "value": {
+                "value": 3,
+                "code": "STUV"
+              },
+              "under": {
+                "location": 1,
+                "visaType": 1
+              }
+            },
+            {
+              "label": "Schengen Visa",
+              "value": {
+                "value": 2,
+                "code": "SCH"
+              },
+              "under": {
+                "location": 1,
+                "visaType": 2
+              }
+            },
+            {
+              "label": "Schengen Visa – With Prior Schengen Visa 2023",
+              "value": {
+                "value": 1,
+                "code": "SCH2023"
+              },
+              "under": {
+                "location": 1,
+                "visaType": 2
+              }
+            },
+            {
+              "label": "Student less than 6 months(SSU)",
+              "value": {
+                "value": 24,
+                "code": "SSU"
+              },
+              "under": {
+                "location": 4,
+                "visaType": 1
+              }
+            },
+            {
+              "label": "Schengen Visa",
+              "value": {
+                "value": 2,
+                "code": "SCH"
+              },
+              "under": {
+                "location": 4,
+                "visaType": 2
+              }
+            },
+            {
+              "label": "Schengen Visa",
+              "value": {
+                "value": 2,
+                "code": "SCH"
+              },
+              "under": {
+                "location": 5,
+                "visaType": 2
+              }
+            }
+          ]
+        }
+      }
+    },
+    "events": [
+      {
+        "type": "notification",
+        "delivery": "server"
+      },
+      {
+        "type": "progress",
+        "delivery": "local"
+      },
+      {
+        "type": "auth",
+        "delivery": "off"
+      },
+      {
+        "type": "applicant",
+        "delivery": "off"
+      },
+      {
+        "type": "slots",
+        "delivery": "both"
+      },
+      {
+        "type": "book",
+        "delivery": "off"
+      },
+      {
+        "type": "upload",
+        "delivery": "off"
+      },
+      {
+        "type": "otp",
+        "delivery": "off"
+      },
+      {
+        "type": "liveness",
+        "delivery": "off"
+      }
+    ]
+  },
+  "pages": [
+    {
+      "id": "IFY-PAGE",
+      "target": "https://morocco.blsinternational.com",
+      "match": [
+        "blsinternational.com"
+      ],
+      "script": [
+        "payload-script"
+      ]
+    }
+  ]
+}

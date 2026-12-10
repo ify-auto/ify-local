@@ -1,0 +1,2429 @@
+/* ==========================================================================
+   IFY Client Panel — application layer
+   --------------------------------------------------------------------------
+   The panel's design system: the shell, the page surfaces and the shared
+   components every page is built from. Loaded after the base tokens so it can
+   state the panel's own rhythm in one place.
+
+   THE MODEL: the window never scrolls. The shell is a fixed top bar and a fixed
+   sidebar around ONE scrolling content region. Nothing is given a fixed height
+   to make a layout "fit" — a card grows with its content, and a long collection
+   is paginated or scrolls inside its own column. That is the difference between
+   a layout that fits and a layout that hides things.
+   ========================================================================== */
+
+:root {
+  /* DERIVED from tokens.css — the rail and the bar are the same two values the layout uses, the card
+     radius is the shared step, and the lift is a token shadow. No new colour, radius or height here. */
+  --rail-w: var(--sidebar-w);
+  --bar-h: var(--topbar-h);
+  --page-max: 1240px;
+  --card-radius: var(--radius-lg);
+  --card-pad: var(--space-4);
+  --hairline: var(--border-width) solid var(--border);
+  --lift: var(--shadow-inset), var(--shadow-sm);
+}
+
+/* ---------------------------------------------------------------- the shell */
+
+#app {
+  min-height: 100vh;
+}
+
+.topbar {
+  height: var(--bar-h);
+  padding: 0 var(--space-5) 0 var(--space-4);
+  background: color-mix(in srgb, var(--black) 82%, transparent);
+  border-bottom: var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  z-index: 40;
+}
+
+.topbar-left {
+  gap: var(--space-3);
+}
+
+.topbar .brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--white) 6%, transparent), 0 6px 16px -8px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+.topbar .brand-name {
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+
+.topbar .brand-caption {
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: var(--subtle);
+}
+
+.topbar-context {
+  padding-left: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.topbar-context .crumb {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.topbar-right {
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* The status cluster: two facts, never a paragraph. */
+.status-pill {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: var(--hairline);
+  font-size: var(--text-2xs);
+  color: var(--text);
+  gap: 7px;
+  max-width: 220px;
+}
+
+.status-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-pill .dot {
+  width: 6px;
+  height: 6px;
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent);
+}
+
+.status-pill.offline .dot {
+  background: var(--error);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 20%, transparent);
+}
+
+/* ---------------------------------------------------------------- sidebar */
+
+.shell {
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  padding-top: var(--bar-h);
+  height: 100vh;
+}
+
+.sidebar {
+  width: var(--rail-w);
+  padding: var(--space-4) var(--space-3);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ify-navy) 35%, transparent) 0%, var(--dark) 42%);
+  border-right: var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.nav-section {
+  margin: var(--space-1) var(--space-3) var(--space-2);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: var(--subtle);
+}
+
+.nav-item {
+  height: 40px;
+  margin: 2px 0;
+  padding: 0 12px;
+  gap: 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  border-left: 2px solid transparent;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.nav-item:hover {
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.nav-item.active {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent) 0%, color-mix(in srgb, var(--accent) 3%, transparent) 100%);
+  border-color: color-mix(in srgb, var(--cyan) 26%, transparent);
+  border-left-color: var(--cyan);
+  color: var(--white);
+  font-weight: 650;
+}
+
+.nav-item.active .nav-icon {
+  color: var(--cyan);
+}
+
+.nav-icon {
+  width: 17px;
+  height: 17px;
+}
+
+/* The runtime footer: a stacked card, because three facts do not fit on one line. */
+.sidebar-foot {
+  margin-top: auto;
+  padding: 12px;
+  display: grid;
+  gap: 4px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  border: var(--hairline);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.sidebar-foot strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--subtle);
+  font-weight: 650;
+}
+
+.sidebar-foot span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-foot .mono {
+  font-size: 10.5px;
+  color: var(--subtle);
+}
+
+/* ---------------------------------------------------------------- content */
+
+.content {
+  height: calc(100vh - var(--bar-h));
+  padding: 24px 28px 64px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: smooth;
+}
+
+.content > * {
+  max-width: var(--page-max);
+  margin-inline: auto;
+}
+
+/* ------------------------------------------------------------ page header */
+
+/* The header text is ONE block: eyebrow, title and description stack; the actions sit beside. */
+.page-header-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.page-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cyan) 22%, transparent);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--cyan);
+}
+
+.page-title {
+  font-size: 26px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.page-desc {
+  margin-top: 6px;
+  max-width: 62ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.page-actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* ============================================================== surfaces */
+
+/* A panel is the panel's card: a header with a subject, a body, an optional footer. */
+.panel {
+  position: relative;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--white) 2.2%, transparent) 0%, color-mix(in srgb, var(--white) 0%, transparent) 120px),
+    var(--dark);
+  border: var(--hairline);
+  border-radius: var(--card-radius);
+  box-shadow: var(--lift);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.panel.accent {
+  border-color: color-mix(in srgb, var(--cyan) 24%, var(--border));
+  background:
+    radial-gradient(120% 100% at 0% 0%, var(--accent-soft) 0%, color-mix(in srgb, var(--accent) 0%, transparent) 55%),
+    var(--dark);
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 14px var(--card-pad) 12px;
+  border-bottom: var(--hairline);
+}
+
+.panel-heading {
+  min-width: 0;
+}
+
+.panel-title {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  color: var(--white);
+}
+
+.panel-desc {
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.panel-content {
+  padding: 14px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.panel-footer {
+  padding: 12px var(--card-pad);
+  border-top: var(--hairline);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- metrics */
+
+.metric-row,
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 12px;
+}
+
+.metric {
+  padding: 14px 16px;
+  background: var(--dark);
+  border: var(--hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--lift);
+  min-width: 0;
+}
+
+.metric-label {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.metric-value {
+  margin-top: 6px;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--white);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metric-value.accent {
+  color: var(--cyan);
+}
+
+.metric-value.alert {
+  color: var(--warning);
+}
+
+.metric-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------- key/value definition */
+
+.kv {
+  display: grid;
+  grid-template-columns: minmax(96px, 0.8fr) minmax(0, 1.2fr);
+  gap: 0;
+  margin: 0;
+}
+
+.kv dt,
+.kv dd {
+  padding: 8px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.kv dt {
+  color: var(--muted);
+}
+
+.kv dd {
+  margin: 0;
+  color: var(--text);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.kv > dt:nth-last-of-type(1),
+.kv > dd:nth-last-of-type(1) {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+/* ------------------------------------------------------------ record cards */
+
+.record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.record-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  border: var(--hairline);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+
+.record-card:hover {
+  border-color: color-mix(in srgb, var(--cyan) 24%, var(--border));
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+
+.record-card.skeleton {
+  height: 92px;
+  background: linear-gradient(90deg, var(--surface) 0%, var(--surface-2) 50%, var(--surface) 100%);
+  opacity: 0.5;
+}
+
+.record-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.record-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--cyan) 18%, transparent);
+  border-radius: var(--radius-md);
+}
+
+.record-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.record-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.record-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--white);
+  overflow-wrap: anywhere;
+}
+
+.record-subtitle {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.record-status {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.record-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.record-fields dt {
+  color: var(--subtle);
+  white-space: nowrap;
+}
+
+.record-fields dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.record-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* ------------------------------------------------------------------ states */
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 20px;
+  text-align: center;
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: var(--radius-lg);
+}
+
+.state-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-circle);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.state-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.state-warning .state-icon {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+/* A failure reads as a failure: its own tone, not the warning's. */
+.state-error .state-icon {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.state-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--white);
+}
+
+.state-msg {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  max-width: 46ch;
+}
+
+.state-action {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.state-loading {
+  flex-direction: row;
+  justify-content: center;
+  border-style: solid;
+}
+
+/* -------------------------------------------------------------------- tabs
+   The strip itself is owned by components.css (`.tabs` / `.tab`); this file states only the page
+   rhythm a panel inside it needs — a column, on the shared grid gap. */
+
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* A tab keeps its page's own header as a section heading, one size down. */
+.tab-panel .page-header {
+  margin-bottom: 0;
+}
+
+.tab-panel .page-title {
+  font-size: var(--text-lg);
+}
+
+/* --------------------------------------------------------------- pagination */
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.pagination-info {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ tables */
+
+.table-wrap {
+  border: var(--hairline);
+  border-radius: var(--radius-lg);
+  overflow: auto;
+}
+
+table.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+}
+
+table.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 12px;
+  background: var(--dark);
+  border-bottom: var(--hairline);
+  text-align: left;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--subtle);
+  white-space: nowrap;
+}
+
+table.table tbody td {
+  padding: 11px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  vertical-align: top;
+}
+
+table.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+table.table tbody tr:hover td {
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+
+.cell-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--subtle);
+}
+
+/* ------------------------------------------------------------------ layout */
+
+.page-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* A column is a stack of cards; it grows with them and never clips them. */
+.page-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: stretch;
+  margin-bottom: 16px;
+}
+
+.status-strip .metric-row {
+  flex: 1;
+  min-width: 0;
+}
+
+/* -------------------------------------------------------------- components */
+
+/*
+ * The button, badge and input LOOK is owned by components.css — one implementation, one scale. This
+ * layer only adjusts the rhythm a page inside a panel needs, and it reads tokens for even that.
+ */
+
+.notice {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--accent-line);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--text-muted);
+}
+
+/* A notice carries the tone of what it reports: informational by default, warning/error/success when said. */
+.notice.is-info {
+  border-color: var(--info-line);
+  background: var(--info-soft);
+  color: var(--info-text);
+}
+
+.notice.is-success {
+  border-color: var(--success-line);
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.notice.is-error {
+  border-color: var(--error-line);
+  background: var(--error-soft);
+  color: var(--error-text);
+}
+
+.notice.is-warning {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.empty-value {
+  color: var(--text-subtle);
+  font-style: italic;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+.panel .form-actions {
+  margin-top: 0;
+}
+
+/* The focused element's ring is stated once, from the focus tokens (base.css owns the default). */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
+}
+
+/* ------------------------------------------------------------- responsive */
+
+@media (max-width: 1180px) {
+  :root {
+    --rail-w: 212px;
+  }
+
+  .content {
+    padding: 20px 20px 56px;
+  }
+}
+
+@media (max-width: 920px) {
+  .page-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .topbar-context {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  :root {
+    --rail-w: 72px;
+  }
+
+  .nav-item span,
+  .nav-section,
+  .sidebar-foot {
+    display: none;
+  }
+
+  .nav-item {
+    justify-content: center;
+  }
+}
+
+/* Keyboard users get a ring everywhere, mouse users never see it. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
+}
+
+
+/* ---------------------------------------------------------- form additions */
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--cyan);
+}
+
+/* A field is a label, its control and one line of help. */
+.modal-fields .field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.modal-fields .field > label {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.modal-fields .field .field-hint,
+.modal-fields .field .hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.modal-fields .page-columns {
+  gap: 12px;
+}
+
+/* A badge row keeps two badges from stacking into a column. */
+.badge-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* A record card inside a list takes its spacing from the LIST gap, not from its own margins:
+   doubled spacing is what made a column of cards look like it had holes in it. */
+.record-list .record-card {
+  margin-block: 0;
+}
+
+/* The action row closes the card instead of floating below the facts. */
+.record-card .record-actions {
+  margin-top: 4px;
+  padding-top: 10px;
+}
+
+/* A full-width card under a two-column row keeps the page from ending in a ragged column. */
+.page-columns + .panel,
+.panel + .panel {
+  margin-top: 16px;
+}
+/* ---------------------------------------------------------- refinements */
+
+/* Reset the block margins the base sheet applies: inside a card the rhythm comes from the card, never
+   from a browser default that pushes content away from its own header. */
+.panel-content > *,
+.panel .kv,
+.panel .record-fields,
+.record-card .record-fields,
+.metrics,
+.metric-row {
+  margin: 0;
+}
+
+/* A metric whose value is a WORD ("Not connected") is text, not a number: at 24px mono it was clipped
+   by its own tile. */
+.metric-value.is-text {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+/* A record card inside a list takes its spacing from the LIST gap, not from its own margins: doubled
+   spacing is what made a column of cards look like it had holes in it. */
+.record-list .record-card {
+  margin-block: 0;
+}
+
+.record-card .record-actions {
+  margin-top: 4px;
+  padding-top: 10px;
+}
+
+/* Two facts per row inside a wide card: the same information, half the height. */
+.record-list .record-fields {
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: 16px;
+}
+
+/* Connections is a band of parallel facts, not a column of them. */
+.connection-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.connection-grid .record-card {
+  height: 100%;
+}
+
+.record-state {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+@media (max-width: 720px) {
+  .connection-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The header''s actions sit on the TITLE line, not at the bottom of a wrapped description. */
+.page-header {
+  align-items: flex-start;
+}
+
+.page-actions {
+  margin-top: 24px;
+}
+
+/* Slightly tighter vertical rhythm, so a page''s first row of real content is visible without
+   scrolling on a 900px-tall window. */
+.page-header {
+  margin-bottom: 18px;
+}
+
+.metric {
+  padding: 12px 14px;
+}
+
+.panel-head {
+  padding: 12px 16px 10px;
+}
+
+.panel-content {
+  padding: 12px 16px 16px;
+}
+
+.status-strip {
+  margin-bottom: 14px;
+}
+
+/* The divider above a card body is the separation; the body does not also need a gap above it. */
+.panel {
+  gap: 0;
+}
+
+/* The show/hide control belongs BESIDE the key field, not wrapped underneath it. */
+.login-card .field .input {
+  width: auto;
+  flex: 1 1 auto;
+}
+
+.login-card .field .form-actions {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+/* --------------------------------------------------------------- dropdown */
+
+.dd {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dd-label {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.dd-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  background: var(--dark);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.dd-trigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--cyan) 32%, var(--border));
+}
+
+.dd-trigger:disabled {
+  cursor: not-allowed;
+  color: var(--subtle);
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
+}
+
+.dd.is-open .dd-trigger {
+  border-color: color-mix(in srgb, var(--cyan) 55%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 14%, transparent);
+}
+
+.dd-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dd-value.is-placeholder {
+  color: var(--muted);
+}
+
+.dd-chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
+  transition: transform var(--fast) var(--ease);
+}
+
+.dd.is-open .dd-chevron {
+  transform: rotate(180deg);
+}
+
+.dd-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* The panel lives in the portal: fixed, measured, and never clipped by a dialog. */
+.dd-panel {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-2, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--cyan) 22%, var(--border));
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg), var(--shadow-inset);
+}
+
+.dd-panel[hidden] {
+  display: none;
+}
+
+/* NO SCROLLBAR. The list shows ONE page and the footer pages through the rest; `overflow: hidden` is the
+   guarantee that an option can never slide behind the pager. */
+.dd-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow: hidden;
+}
+
+.dd-list[hidden] {
+  display: none;
+}
+
+/* A paged list reserves a full page of rows, so the footer does not jump while the pages change. */
+.dd-list.is-paged {
+  min-height: calc(var(--dd-rows, 6) * 38px + 12px);
+}
+
+.dd-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.dd-option.is-active {
+  background: color-mix(in srgb, var(--cyan) 14%, transparent);
+  color: var(--white);
+}
+
+.dd-option.is-selected {
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+.dd-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dd-option-hint {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.dd-check {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--cyan);
+}
+
+.dd-empty {
+  padding: 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* The pagination footer: its own row under the options, never over them. */
+.dd-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 34px;
+  padding: 0 6px;
+  border-top: 1px solid var(--border);
+}
+
+.dd-pager[hidden] {
+  display: none;
+}
+
+.dd-pager-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.dd-pager-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cyan) 14%, transparent);
+  color: var(--white);
+}
+
+.dd-pager-button:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.dd-pager-button:disabled {
+  color: color-mix(in srgb, var(--muted) 45%, transparent);
+  cursor: default;
+}
+
+.dd-pager-icon {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg);
+}
+
+.dd-pager-next .dd-pager-icon {
+  transform: rotate(-90deg);
+}
+
+.dd-pager-info {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------- profiles and variables */
+
+/* A variable card: identity on the left, its state and action on the right. */
+.variable-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.variable-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+
+.variable-card.is-configured {
+  border-color: color-mix(in srgb, var(--cyan) 26%, var(--border));
+}
+
+.variable-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.variable-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--white);
+  overflow-wrap: anywhere;
+}
+
+.variable-path {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--subtle);
+  overflow-wrap: anywhere;
+}
+
+.variable-value {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--dark);
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text);
+  max-height: 66px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.variable-value.is-empty {
+  color: var(--subtle);
+  font-family: inherit;
+  font-style: italic;
+}
+
+.variable-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.variable-foot .badge {
+  margin-right: auto;
+}
+
+/* The profile context bar above a tab's content: one picker, no redundant panel. */
+.context-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+
+.context-bar .dd {
+  flex: 1;
+  min-width: 220px;
+  max-width: 420px;
+}
+
+/* ONE PROFILE -> MANY SESSIONS was the extension era's assignment list. What survives is the
+ * generic checklist (`.check-list` / `.check-row`), still used by the dialogs that offer a set of
+ * rows; the assignment UI that once borrowed it is gone.
+ * ======================================================================== */
+
+.check-list {
+  display: grid;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.check-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.check-row:hover {
+  background: color-mix(in srgb, var(--cyan) 10%, transparent);
+}
+
+.check-row input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+
+/* A CHECKBOX THAT READS AS A SWITCH (the Edit-profile assignment rows).
+   It stays a native checkbox — keyboard, focus and `checked` are the platform's —
+   and only its accent follows the panel's active colour. */
+.check-row input[type='checkbox'].switch {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--cyan);
+}
+
+/* The empty state of an assignment list: words first, never a control that could
+   not submit anything. */
+.check-list.is-empty {
+  gap: 8px;
+  cursor: default;
+}
+
+.check-row-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.check-row-title {
+  font-size: 13px;
+  color: var(--white);
+}
+
+.check-row-meta {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.check-row-tag {
+  font-size: 10px;
+  padding: 2px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* The blocked-state instructions: numbered, because the order is the point. */
+.step-list {
+  margin: 4px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.step-list li::marker {
+  color: var(--cyan);
+}
+
+/* A long label wraps instead of being clipped by the card head. */
+.record-list .record-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* The context bar is a container, not a field: no border, no background, just the picker. */
+.context-bar {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+/* A tab''s icon sits with its label, one size down. */
+.tab .tab-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 7px;
+  vertical-align: -2px;
+}
+
+/* The bulk row is index | label | Gmail: the index must not take a fraction of the row. */
+
+/* ==========================================================================
+   Modal system and spacing pass
+   --------------------------------------------------------------------------
+   Every dialog goes through `core/dialog.js`, so its rhythm lives here once:
+   a header that never scrolls, a body that does, and a footer that stays.
+   The values below are the panel's scale (4 / 8 / 12 / 16 / 20 / 24), named so
+   components stop inventing their own numbers.
+   ========================================================================== */
+
+:root {
+  --pad-panel: 18px;
+  --pad-card: 16px;
+  --gap-stack: 16px;
+  --gap-grid: 14px;
+  --gap-field: 16px;
+}
+
+/* ------------------------------------------------------------ page rhythm */
+
+.page-header {
+  margin-bottom: var(--space-5);
+}
+
+.page-desc {
+  margin-top: var(--space-2);
+}
+
+.panel-head {
+  padding: 14px var(--pad-panel) 12px;
+}
+
+.panel-desc {
+  margin-top: 4px;
+}
+
+.panel-content {
+  padding: 14px var(--pad-panel) var(--pad-panel);
+  gap: var(--gap-stack);
+}
+
+/* ------------------------------------------------------------ card rhythm */
+
+.record-list {
+  gap: 12px;
+}
+
+.record-card {
+  padding: var(--pad-card);
+  gap: 12px;
+}
+
+.record-card .record-actions {
+  margin-top: 2px;
+  padding-top: 12px;
+}
+
+.record-fields {
+  gap: 6px 16px;
+}
+
+/* --------------------------------------------------------- variable cards */
+
+.variable-grid {
+  gap: var(--gap-grid);
+}
+
+.variable-card {
+  padding: var(--pad-card);
+  gap: 12px;
+}
+
+.variable-head {
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.variable-name {
+  font-size: 13.5px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.variable-path {
+  margin-top: 3px;
+}
+
+.variable-value {
+  padding: 10px 12px;
+  max-height: 74px;
+  line-height: 1.45;
+}
+
+.variable-foot {
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.variable-foot .btn {
+  flex: none;
+}
+
+/* ------------------------------------------------------------ context bar */
+
+.context-bar {
+  padding: 0;
+  gap: 10px;
+}
+
+.context-bar .dd {
+  max-width: 420px;
+}
+
+
+/* ---------------------------------------------------------------- modals */
+
+/* THE VIEWPORT GAP. `--modal-edge` is the air a dialog keeps from every edge of the window, and
+   `--modal-gap` is that air on BOTH sides — the number a dialog subtracts from `100vw` so its own limit
+   and the surface it floats over can never disagree (before this they did: the dialog allowed itself
+   `100vw - 32px` inside a backdrop padded by 24px a side). */
+.modal-backdrop {
+  --modal-edge: 24px;
+  --modal-gap: calc(var(--modal-edge) * 2);
+  display: grid;
+  place-items: center;
+  padding: var(--modal-edge);
+  background: var(--overlay);
+  backdrop-filter: blur(3px);
+  z-index: 60;
+}
+
+/* A dialog is as wide as its DEFAULT, never wider than the window, and as tall as its content up to the
+   window: the body scrolls, so a long form never clips and never pushes the footer out of reach.
+   `88dvh` is stated after `88vh` on purpose — a browser that knows the dynamic viewport unit uses it, and
+   one that does not keeps the `vh` line above. */
+.modal {
+  width: min(540px, calc(100vw - var(--modal-gap)));
+  max-height: min(88vh, 800px);
+  max-height: min(88dvh, 800px);
+  display: flex;
+  flex-direction: column;
+  background: var(--dark);
+  border: 1px solid color-mix(in srgb, var(--cyan) 16%, var(--border));
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xl);
+  overflow: hidden;
+}
+
+.modal-wide {
+  width: min(820px, calc(100vw - var(--modal-gap)));
+}
+
+/* ------------------------------------------------------------ the content-sized dialog
+ *
+ * A dialog whose SUBJECT decides its width. `max-content` is the width every field actually needs; the
+ * `min-width` keeps a small dialog from collapsing into a column of clipped labels, and the `max-width`
+ * keeps a large one inside the window. Below the minimum the dialog simply becomes the window minus the
+ * gap, and its body scrolls.
+ *
+ * IT IS OPT-IN. A confirmation, a rename or a two-field form keeps the 540px it was designed for; only a
+ * surface that says `size: 'auto'` — a group of variables that may hold a calendar — is measured by its
+ * content. That is why this is a variant and not a change to `.modal`.
+ */
+.modal-auto {
+  width: max-content;
+  min-width: min(600px, calc(100vw - var(--modal-gap)));
+  max-width: min(900px, calc(100vw - var(--modal-gap)));
+  max-height: min(90vh, 880px);
+  max-height: min(90dvh, 880px);
+}
+
+/* A dialog that had to grow also gets the room to breathe: wider padding, and one clear step between its
+   sections, so a calendar is never pressed against the header or the footer. */
+.modal-auto > .modal-body {
+  overflow: auto;
+  padding: 24px;
+}
+
+.modal-auto .modal-form {
+  gap: 20px;
+}
+
+.modal-auto .modal-head {
+  padding: 20px 24px 18px;
+}
+
+.modal-auto .modal-footer {
+  padding: 16px 24px;
+}
+
+/* On a narrow window the gap shrinks before the content does. */
+@media (max-width: 560px) {
+  .modal-backdrop {
+    --modal-edge: 12px;
+  }
+}
+
+/* ------------------------------------------------------- the full-screen frame
+
+   A modal that IS the window: it fills the viewport, sits above the panel, and leaves nothing of the page behind it
+   competing for the eye (the backdrop is opaque and the dialog fills it). It is the SAME modal — same header with
+   the close control, same footer, same Escape — only sized to the frame, so the Manage view of a session group can
+   use the whole window without inventing an overlay of its own. */
+
+.modal-backdrop-full {
+  padding: 0;
+  background: var(--dark);
+  backdrop-filter: none;
+}
+
+.modal-full {
+  width: 100vw;
+  max-width: none;
+  height: 100vh;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.modal-full > .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The status strip of the Manage view, above its shared card gallery. */
+.session-manage-tabs {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+/* ------------------------------------------------------- stacked modal layers
+
+   Layers are siblings in `#modal-root` and paint in order, so the newest is on top without a z-index of its own. A
+   covered layer keeps its DOM and its state but can no longer be reached by pointer — the topmost layer owns every
+   click, and closing it reveals the one beneath, unchanged. */
+
+.modal-backdrop.is-covered {
+  pointer-events: none;
+}
+
+/* The header: icon, title, one line of description, one close control. */
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 20px 16px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--white) 2.5%, transparent) 0%, color-mix(in srgb, var(--white) 0%, transparent) 100%);
+}
+
+.modal-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--radius-md);
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 11%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--cyan) 20%, transparent);
+}
+
+.modal-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.modal-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 1px;
+}
+
+.modal-title {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--white);
+  overflow-wrap: anywhere;
+}
+
+.modal-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.modal-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--white);
+}
+
+.modal-close svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* The body scrolls; the header and footer above and below it do not. */
+.modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+.modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-field);
+}
+
+.modal-form .field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0;
+}
+
+.modal-form .field > label {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.modal-form .field-hint,
+.modal-form .hint {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.modal-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.modal-error {
+  display: none;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--error) 38%, transparent);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--error-text);
+}
+
+.modal-error.is-visible {
+  display: block;
+}
+
+/* The footer is separated, aligned, and always reachable. */
+.modal-footer {
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--black) 40%, transparent);
+}
+
+.modal-footer:empty {
+  display: none;
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-actions-spacer {
+  flex: 1;
+}
+
+.modal-footer .form-actions {
+  justify-content: flex-end;
+  margin: 0;
+}
+
+/* Metadata as a block of labelled facts, never a concatenated sentence. */
+.modal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+
+.modal-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.modal-meta-label {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--subtle);
+}
+
+.modal-meta-value {
+  font-size: 12.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Read-only identity: visibly not a field. */
+.readonly-fact {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed color-mix(in srgb, var(--border) 90%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.readonly-fact svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--subtle);
+}
+
+
+/* A field with a control beside it (a value and its reveal button). */
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A custom file picker: the chosen name is the visible value and one button opens the native
+   picker. The native input stays in the tree (hidden) so its file list and change event are real. */
+.file-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.file-field .file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.file-field .file-name.is-empty {
+  color: var(--subtle);
+}
+
+.file-field .btn {
+  flex: none;
+}
+
+.field-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-row .btn {
+  flex: none;
+}
+
+/* The read-only identity block sits in a field without pretending to be an input. */
+.readonly-fact {
+  width: 100%;
+}
+
+/* --------------------------------------------------- variable card layout */
+
+/* A card is a column: identity, preview, then a footer that WRAPS instead of pushing its buttons over
+   the neighbouring card. Overflow here is what made the grid look broken. */
+.variable-grid {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+
+.variable-card {
+  overflow: hidden;
+}
+
+.variable-head {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.variable-foot {
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  margin-top: auto;
+}
+
+.variable-foot .badge {
+  margin-right: 0;
+}
+
+/* The action sits at the end of the footer on its own line when the badges fill the first one. */
+.variable-foot .variable-action {
+  margin-left: auto;
+}
+
+/* A long value is clamped instead of clipped mid-line. */
+.variable-value {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-height: none;
+}
+
+.variable-path,
+.variable-name {
+  min-width: 0;
+}
+
+/* ==========================================================================
+   THE MAILBOX READER (Profiles > Auth)
+
+   One component, one profile. The list scrolls INSIDE its own box so a mailbox of fifty results never
+   makes the page scroll; the HTML part of a message is shown in a sandboxed frame, which is why the frame
+   has a border and a fixed height rather than inheriting the panel's styling.
+   ========================================================================== */
+
+.mail-reader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.mail-search {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.mail-search .mail-field {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.mail-search-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mail-results {
+  min-width: 0;
+}
+
+.mail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.mail-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'subject date'
+    'from snippet';
+  gap: 2px var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--fast) ease;
+}
+
+.mail-item:last-child {
+  border-bottom: 0;
+}
+
+.mail-item:hover,
+.mail-item:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.mail-item-subject {
+  grid-area: subject;
+  color: var(--white);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-item-from {
+  grid-area: from;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-item-date {
+  grid-area: date;
+  color: var(--subtle);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+
+.mail-item-snippet {
+  grid-area: snippet;
+  color: var(--subtle);
+  font-size: var(--text-2xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.mail-body {
+  min-width: 0;
+}
+
+/* The plain-text part: text, wrapped, and scrollable on its own. */
+.mail-body-text {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--white);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* The HTML part: an isolated document, never this one. `sandbox=""` grants it nothing. */
+.mail-body-frame {
+  display: block;
+  width: 100%;
+  height: 320px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--ify-warm-white);
+}
+
+.mail-body-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mail-attachments {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+
+/* ==== the sessions gallery ==================================================
+ *
+ * A COMPACT GALLERY, not a list: several cards per row on a wide panel, one per row on a narrow one,
+ * and nothing stretched to full width. A card carries only what a session has — its name, its state,
+ * the proxy it runs through, and the two actions it supports.
+ *
+ * The state colour is a HINT, never the message: the badge always spells the state out.
+ *
+ * THE GRID ITSELF is `.card-gallery` (css/cards.css), shared with Profiles and Proxies; these pages
+ * only add a modifier that chooses the narrowest card, so the shared shell and the page never disagree
+ * about how many columns exist.
+ */
+.session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.session-card.is-open {
+  border-color: var(--border-strong);
+}
+
+.session-card.is-stop {
+  opacity: 0.85;
+}
+
+.session-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-state {
+  flex: 0 0 auto;
+}
+
+.session-proxy {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-proxy.is-none {
+  font-style: italic;
+  opacity: 0.7;
+}
+
+.session-proxy-host {
+  opacity: 0.6;
+}
+
+.session-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* ========================================================================
+   Sessions page: the browser status, the proxy cell, transitions and errors
+   ------------------------------------------------------------------------
+   Every value is an existing token. The point of this block is that a card
+   can say four different things — which browser it runs and whether it is up,
+   that a start is in flight, that it failed, and that its proxy waits for a
+   restart — without any of them looking like the lifecycle badge beside the
+   title.
+   ======================================================================== */
+
+/* THE BROWSER SUMMARY: "Google Chrome · Headed · own profile", on one line. */
+.session-browser {
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-browser.is-none {
+  color: var(--subtle);
+  font-style: italic;
+}
+
+/* The proxy cell: the address, and — when it applies — the note that a running browser still uses the
+   OLD egress until it is restarted. */
+.session-proxy-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-proxy-label {
+  color: var(--white);
+}
+
+.session-proxy-note {
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--warning, var(--warning));
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* THE COPY CONTROL beside the egress: a quiet text button, because the field is a VALUE and this is a
+   convenience on it — not a card action. It is drawn only when there is a proxy to copy, and it copies
+   `host:port:user:pass` from the one route that answers with it. */
+.session-proxy-copy {
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.session-proxy-copy:hover,
+.session-proxy-copy:focus-visible {
+  border-color: var(--border-strong);
+  color: var(--white);
+}
+
+/* THE PAYLOAD'S OWN BUTTONS, in the card's body: a row of small secondary actions the session's
+   document asked for. They are payload actions, not cPanel operations, so they sit in the body with the
+   card's own content rather than in the footer beside Start/Stop/Delete. */
+.session-payload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--border);
+}
+
+.session-payload-action {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.session-payload-action .btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A transition in flight sits UNDER the state badge, never in its place. */
+.session-transition {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.session-transition .spinner {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+
+/* A failed card is marked, but keeps its lifecycle badge readable. */
+.session-card.has-error {
+  border-color: color-mix(in srgb, var(--error) 42%, var(--border));
+}
+
+/* THE MESSAGE ROW: a sentence, its code chip, and — when the sentence is long — the way to read all of it.
+   It is the VALUE of the body's `Message` field, so it sits in the same stack as every other fact. */
+.session-message {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-message-text {
+  flex: 1 1 100%;
+  color: var(--danger, var(--danger));
+  overflow-wrap: anywhere;
+}
+
+/* A long sentence is clamped to two lines; the whole one is one click away in the status dialog. */
+.session-message-text.is-clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.session-message .btn {
+  align-self: flex-start;
+}
+
+.session-message-full {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The code is kept for diagnostics, small and never in the way of the sentence. */
+.session-error-code {
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--subtle);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* The pager and the gallery's minimum card width are the shared card system's (css/cards.css):
+   `.card-gallery` + `.card-gallery-pager`, with `.session-gallery` and `.proxy-gallery` only naming
+   the narrowest card. */
+
+/* One card, briefly marked: what a "reveal this session" jump points at. */
+.session-card.is-focus {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+

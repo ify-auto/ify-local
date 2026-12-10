@@ -1,0 +1,617 @@
+/* ==========================================================================
+   IFY Client Panel — the shared card shell and its galleries
+   --------------------------------------------------------------------------
+   ONE card, ONE identity, THREE pages: Profiles, Sessions and Proxies.
+
+   `js/components/card-shell.js` builds HEADER → BADGES → BODY → FOOTER and
+   this file is the only place the shell's look is decided. The page owns the
+   content; every colour, size and gap below is a token from tokens.css.
+
+   The BODY is label/value pairs: a field stack with the label on top and the
+   value beneath, separated by a subtle divider. A card may ask for more than
+   one column; a pair is always stacked.
+
+   LOADED LAST on purpose: the shell states its own rhythm even where a card
+   still carries a page's legacy hooks (`record-card`, `session-card`, …) that
+   an earlier sheet also styles.
+
+   THIS FILE TOUCHES NOTHING ELSE. Its selectors are the new shell and gallery
+   classes only, so no excluded page can be affected by it.
+   ========================================================================== */
+
+/* ------------------------------------------------------------------ the card */
+
+.card-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-shell-gap);
+  min-width: 0;
+  margin: 0;
+  padding: var(--card-shell-pad-block) var(--card-shell-pad-inline);
+  color: var(--card-shell-text-color);
+  background: var(--card-shell-bg);
+  border: var(--card-shell-border);
+  border-radius: var(--card-shell-radius);
+  transition:
+    border-color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
+}
+
+/* Hover is a hint that the card is a thing you act on, never a colour change of its text. */
+.card-shell:hover {
+  border-color: var(--card-shell-hover-border);
+  background: var(--card-shell-hover-bg);
+}
+
+/* Keyboard focus is shown on the card, because the actions inside it are reached by tab. */
+.card-shell:focus-within {
+  border-color: var(--card-shell-hover-border);
+  box-shadow: var(--card-shell-focus-ring);
+}
+
+/* --------------------------------------------------------------- the regions */
+
+/* A region may be left out entirely: no element, no padding, no divider. */
+.card-shell > .card-shell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: var(--card-shell-content-align);
+  justify-content: space-between;
+  gap: var(--card-shell-head-gap);
+  min-width: 0;
+}
+
+/* THE BADGES STRIP: its own row under the header — never inside it and never inside the body. */
+.card-shell > .card-shell-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--card-shell-badges-gap);
+  min-width: 0;
+}
+
+/* No badges is not an empty strip: the region is not rendered, and this keeps a stray one from spacing. */
+.card-shell > .card-shell-badges:empty {
+  display: none;
+}
+
+.card-shell > .card-shell-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-shell-body-gap);
+  min-width: 0;
+}
+
+.card-shell > .card-shell-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--card-shell-foot-gap);
+  min-width: 0;
+  /* Pushed to the bottom of the card, so the actions of a row line up even when the bodies differ. */
+  margin-top: auto;
+  padding-top: var(--card-shell-foot-space);
+  border-top: var(--card-shell-border-width) solid var(--card-shell-divider);
+}
+
+/* A footer with no content leaves no strip behind. */
+.card-shell > .card-shell-foot:empty {
+  display: none;
+}
+
+/* --------------------------------------------------------------- progress */
+
+/*
+ * THE PROGRESS REGION — optional, between the body and the footer.
+ *
+ * It is a REGION of its own rather than a body field: progress changes while the card is on screen and is
+ * not a fact about the record. The shell renders it only when the page supplies content, so a session
+ * without progress has no strip, no gap and no divider here.
+ */
+.card-shell > .card-shell-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
+  padding-top: var(--card-shell-foot-space);
+  border-top: var(--card-shell-border-width) solid var(--card-shell-divider);
+}
+
+.session-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+/* The status on the left, the calculated percentage on the right. */
+.session-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.session-progress-status {
+  min-width: 0;
+  color: var(--white);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.session-progress-percent {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Two lines at most: the card keeps its compact layout, and the whole text is in the title attribute. */
+.session-progress-message {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* The real values on the left, the bar filling the rest. */
+.session-progress-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.session-progress-values {
+  flex: none;
+  color: var(--white);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session-progress-track {
+  flex: 1 1 auto;
+  min-width: 48px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--white) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+/* The width is set by the page from the CLAMPED percentage; the transition only smooths an update. */
+.session-progress-fill {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--ify-teal), var(--ify-teal-bright));
+  transition: width var(--fast) var(--ease);
+}
+
+/*
+ * THE STEP RESULTS — ONE LINEAR ROW OF BADGES.
+ *
+ * Every step the payload reported is a pill on a single wrapping line, in the order it was reported: the row
+ * reads as a progress sentence ("Login Success · Photo Success · OTP Running") instead of a tall list that
+ * pushed the card's actions off screen. Three ingredients keep the outcomes distinguishable WITHOUT relying on
+ * colour alone: the tone (border, wash and the dot), the dot itself, and the word printed inside the pill.
+ */
+.session-progress-steps {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  width: 100%;
+  min-width: 0;
+}
+
+.session-progress-step {
+  --step-tone: var(--muted);
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--step-tone) 34%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--step-tone) 12%, transparent);
+}
+
+.session-progress-step.is-pending {
+  --step-tone: var(--info, #2f6f9f);
+}
+
+.session-progress-step.is-success {
+  --step-tone: var(--success);
+}
+
+.session-progress-step.is-fail {
+  --step-tone: var(--error);
+}
+
+.session-progress-step.is-skip {
+  --step-tone: var(--warning);
+}
+
+.session-progress-step-mark {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-circle);
+  background: var(--step-tone);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--step-tone) 22%, transparent);
+}
+
+/* The name shrinks (and ellipses) before the status word does: the word is what a reader scans for. */
+.session-progress-step-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--white);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-progress-step-status {
+  flex: none;
+  color: var(--step-tone);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* A finished display is final: the steps stay exactly as the payload left them. */
+.session-progress.is-finished .session-progress-status {
+  color: var(--muted);
+}
+
+/* A head that opts into separation gets a subtle divider; the default is no line at all. */
+.card-shell.is-divided > .card-shell-head {
+  padding-bottom: var(--card-shell-foot-space);
+  border-bottom: var(--card-shell-border-width) solid var(--card-shell-divider);
+}
+
+/* The two halves of a split region: content on the left, status/actions on the right. */
+.card-shell .card-region {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--card-shell-foot-gap);
+  min-width: 0;
+}
+
+.card-shell .card-region-start {
+  flex: 1 1 120px;
+  justify-content: flex-start;
+}
+
+.card-shell .card-region-end {
+  flex: 0 1 auto;
+  justify-content: var(--card-shell-action-align);
+  margin-left: auto;
+}
+
+/* ------------------------------------------------------------- the identity */
+
+.card-shell .card-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.card-shell .card-heading-text {
+  min-width: 0;
+}
+
+.card-shell .card-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--card-shell-icon-size);
+  height: var(--card-shell-icon-size);
+  color: var(--card-shell-icon-color);
+  background: var(--card-shell-icon-bg);
+  border: 1px solid var(--card-shell-icon-border);
+  border-radius: var(--radius-sm);
+}
+
+.card-shell .card-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.card-shell .card-title {
+  margin: 0;
+  font-size: var(--card-shell-title-size);
+  font-weight: var(--card-shell-title-weight);
+  color: var(--card-shell-title-color);
+  overflow-wrap: anywhere;
+}
+
+.card-shell .card-subtitle {
+  margin: var(--space-1) 0 0;
+  font-size: var(--card-shell-subtitle-size);
+  color: var(--card-shell-subtitle-color);
+  overflow-wrap: anywhere;
+}
+
+/* A page may hand a title element of its own; it keeps the same hierarchy. */
+.card-shell .record-title {
+  margin: 0;
+  font-size: var(--card-shell-title-size);
+  font-weight: var(--card-shell-title-weight);
+  color: var(--card-shell-title-color);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.card-shell .record-subtitle {
+  margin: var(--space-1) 0 0;
+  font-size: var(--card-shell-subtitle-size);
+  color: var(--card-shell-subtitle-color);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* A GROUP of badges, when a page wants one inside the strip. The strip itself owns the alignment. */
+.card-shell .card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--card-shell-badges-gap);
+  min-width: 0;
+}
+
+/* ----------------------------------------------------------------- the body */
+/* LABEL OVER VALUE. Every field is a stack, and the fields are separated by a
+   divider, so the body reads as a list of facts in every card on every page. */
+
+/* The SAME rows inside a status dialog's body: a message read in a dialog and the
+   same message read on a card are the same object with the same rhythm. */
+.card-shell .card-fields,
+.modal-body .card-fields {
+  display: grid;
+  grid-template-columns: repeat(var(--card-field-columns, 1), minmax(0, 1fr));
+  column-gap: var(--card-shell-field-gap);
+  margin: 0;
+  min-width: 0;
+}
+
+.card-shell .card-field,
+.modal-body .card-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--card-shell-field-label-gap);
+  min-width: 0;
+  padding: var(--card-shell-field-pad) 0;
+  border-bottom: var(--card-shell-border-width) solid var(--card-shell-divider);
+}
+
+/* No divider above the first field: the header's own spacing is the separation. */
+.card-shell .card-field:first-child,
+.modal-body .card-field:first-child {
+  padding-top: 0;
+}
+
+/* ...and none after the last ROW: a trailing rule would read as a second footer divider. */
+.card-shell .card-field.is-last-row,
+.modal-body .card-field.is-last-row {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* A field that needs the whole row (an id list, a long address). */
+.card-shell .card-field.is-wide,
+.modal-body .card-field.is-wide {
+  grid-column: 1 / -1;
+}
+
+.card-shell .card-label,
+.modal-body .card-label {
+  color: var(--card-shell-label-color);
+  font-size: var(--card-shell-label-size);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.card-shell .card-value,
+.modal-body .card-value {
+  margin: 0;
+  color: var(--card-shell-value-color);
+  font-size: var(--card-shell-value-size);
+  overflow-wrap: anywhere;
+}
+
+/* A body line: metadata, a state, a hint. One line, wrapping rather than clipping. */
+.card-shell .card-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+/* ------------------------------------------------------------- the actions */
+
+/* The action row wraps instead of pushing its buttons over the next card. */
+.card-shell > .card-shell-foot .card-region-end,
+.card-shell > .card-shell-foot .record-actions,
+.card-shell > .card-shell-foot .session-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: var(--card-shell-action-align);
+  gap: var(--space-2);
+}
+
+.card-shell > .card-shell-foot .btn {
+  flex: 0 1 auto;
+}
+
+/* --------------------------------------------------------------- the gallery */
+
+.card-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--card-gallery-min), 1fr));
+  gap: var(--card-gallery-gap);
+  /* Cards in one row share a height, so their footers line up; the CONTENT still decides that height. */
+  align-items: stretch;
+  min-width: 0;
+}
+
+/* A gallery item never brings its own margins: the GRID owns the spacing. */
+.card-gallery > * {
+  min-width: 0;
+  margin: 0;
+}
+
+/* The empty state speaks for the whole collection, not for one column. */
+.card-gallery > .state {
+  grid-column: 1 / -1;
+}
+
+/* The gallery and its pager: one column, the pager under the cards and never inside them. */
+.card-gallery-host {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.card-gallery-pager {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+/* Nothing to page: the control is not rendered, and its host takes no space. */
+.card-gallery-pager:empty {
+  display: none;
+}
+
+/* ------------------------------------------------- per-gallery card widths
+   The columns follow the width; the MINIMUM is the one thing each page may
+   choose, because its content differs (a profile carries four actions, a
+   session two, a proxy a masked address). */
+
+.profile-gallery {
+  /* The card carries identity, its own selection and Google control, plus Edit · Variables · Delete:
+     one line of actions when it fits, two when it does not. */
+  --card-gallery-min: 336px;
+}
+
+.session-gallery {
+  /* A session card: identity, two badges, four facts, progress and three actions. One width on every
+     screen, so the gallery's page capacity follows the rendered columns alone. */
+  --card-gallery-min: 248px;
+}
+
+/* The Manage overlay's gallery is the SAME card box, one window wide. */
+.session-manage-gallery {
+  --card-gallery-min: 248px;
+}
+
+.proxy-gallery {
+  --card-gallery-min: 248px;
+}
+
+/* ------------------------------------------------------- the parent container
+
+   A PARENT IS A SESSION CARD WITHOUT THE PROGRESS REGION. Same shell, same badge strip, same label-over-value
+   facts, same footer of shared buttons — and no progress row, because a parent runs nothing. It sits above the
+   gallery in a WRAPPING ROW, so several groups sit side by side on a wide screen and a group never grows into a
+   full-width dashboard. */
+
+.session-group-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3, 12px);
+  margin-bottom: var(--space-3, 12px);
+}
+
+.session-group-list[hidden] {
+  display: none;
+}
+
+/* THE CARD IS AS SMALL AS ITS CONTENT: it never stretches to fill the row, and it never grows because of anything
+   nested — there is nothing nested to grow it. The width is the one thing it keeps of its own, because seven
+   facts on one card need it. */
+.session-group {
+  flex: 0 0 auto;
+  width: 340px;
+  max-width: 100%;
+  align-self: flex-start;
+}
+
+/* SEVEN FACTS, ONE RHYTHM: the numbers are tighter than a session card's three, because a summary is scanned
+   rather than read — the type sizes, the labels and the dividers stay the shell's own. */
+.session-group .card-field {
+  gap: 2px;
+}
+
+/* The five actions stay on ONE line: they never wrap into a block that makes the card tall. Their SIZE, padding
+   and weight are the shared buttons' own, so a parent's Stop looks exactly like a session's. */
+.session-group .session-group-actions {
+  gap: 4px;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
+/* A group one of whose children completed the workflow: the ring says so at a glance, and the state badge above
+   says it in words. */
+.session-group.has-winner {
+  box-shadow: inset 0 0 0 1px var(--success, #2e7d32);
+}
+
+/* A hint that says the request will be refused is a warning, never an error: nothing has been sent yet. */
+.field-hint.is-warning {
+  color: var(--warning, #b26a00);
+}
+
+/* ------------------------------------------------------------ narrow panels */
+
+@media (max-width: 520px) {
+  /* One card per row, and the actions get the full width to wrap into. */
+  .card-gallery {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .card-shell > .card-shell-foot,
+  .card-shell > .card-shell-foot .card-region-end {
+    justify-content: flex-start;
+  }
+}

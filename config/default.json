@@ -1,0 +1,27 @@
+{
+  "browser": {
+    "headless": false,
+    "locale": "en-MA",
+    "timezoneId": "Africa/Casablanca",
+    "geolocation": {
+      "latitude": 33.5731,
+      "longitude": -7.5898,
+      "accuracy": 100
+    },
+    "payloadTimeoutMs": 600000,
+    "navigationTimeoutMs": 45000
+  },
+
+  "sessions": {
+    "defaultMode": "headful"
+  },
+
+  "execution": {
+    "runOnNavigation": true
+  },
+
+  "proxy": {
+    "testUrl": "https://cloudflare.com/cdn-cgi/trace",
+    "testTimeoutMs": 5000
+  }
+}

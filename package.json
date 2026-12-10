@@ -1,0 +1,22 @@
+{
+  "name": "ify-local",
+  "version": "1.0.0",
+  "private": true,
+  "description": "IFY local client: the local server that owns profiles, payloads, proxies and sessions, and launches the installed Google Chrome through Playwright (one persistent profile per session)",
+  "type": "module",
+  "main": "src/main.js",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/main.js",
+    "dev": "node --watch --env-file-if-exists=.env src/main.js",
+    "test": "node test/run-all.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "node-machine-id": "^1.1.12",
+    "playwright": "^1.56.1",
+    "ws": "^8.22.1"
+  }
+}
