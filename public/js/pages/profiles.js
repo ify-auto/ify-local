@@ -14,7 +14,7 @@
  *              key of `schema.variables`. There is no profile picker here: the choice is made on Profiles.
  *
  * The Google OAuth APPLICATION (client id and secret) is deliberately NOT here: it belongs to the agency
- * and is configured once, on Account -> Agency. A profile only ever holds WHOSE account it is.
+ * and is configured once, on Account -> OAuth. A profile only ever holds WHOSE account it is.
  */
 
 import { api, seg } from "../core/api.js";
@@ -476,7 +476,7 @@ export default {
             ? [
                 [
                   "Google",
-                  "Not set up for this installation — add the agency's Desktop client on Account > Agency",
+                  "Not set up for this installation — add the agency's Desktop client on Account > OAuth",
                 ],
               ]
             : []),
@@ -582,7 +582,7 @@ export default {
           kind: "primary",
           size: "sm",
           title:
-            "Google OAuth is not configured for this installation. Add the agency's Desktop client on Account > Agency, then connect this profile.",
+            "Google OAuth is not configured for this installation. Add the agency's Desktop client on Account > OAuth, then connect this profile.",
           run: async () => navigate("/account"),
         });
       }
@@ -594,7 +594,7 @@ export default {
           kind: "primary",
           size: "sm",
           title:
-            "The Desktop client secret is missing. Add it on Account > Agency — Google's token endpoint requires it.",
+            "The Desktop client secret is missing. Add it on Account > OAuth — Google's token endpoint requires it.",
           run: async () => navigate("/account"),
         });
       }

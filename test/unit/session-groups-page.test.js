@@ -150,32 +150,41 @@ check(!/Rotate/i.test(group), 'and NO rotation control');
 for (const label of ['Sessions', 'Running', 'Idle', 'Stopped', 'Failed', 'Profile', 'Proxy']) {
   check(new RegExp(`\\['${label}'`).test(group), `it renders the "${label}" field`);
 }
-for (const label of ['Start', 'Stop', 'Delete', 'Manage', 'Open']) {
+for (const label of ['Delete', 'Manage', 'Open']) {
   check(new RegExp(`actionButton\\('${label}'`).test(group), `and the "${label}" action`);
 }
+check(/actionButton\(isStopAction\(\) \? 'Stop' : 'Start'/.test(group), 'and ONE Start/Stop toggle — the same single action a session card carries');
 check(
-  (group.match(/actionButton\('/g) ?? []).length === 5,
-  'exactly five actions, no more',
-  String((group.match(/actionButton\('/g) ?? []).length)
+  (group.match(/actionButton\(/g) ?? []).length === 4,
+  'exactly four actions (one toggle + three), no more',
+  String((group.match(/actionButton\(/g) ?? []).length)
 );
 check(/card\.update = update/.test(group), 'it is updatable in place');
 check(!/setInterval|MutationObserver/.test(group), 'with no timer and no observer');
 check(!/new EventSource/.test(group), 'and no stream of its own');
 
-// ------------------------------------------------------------------ [5.2] the FIVE actions
-section(5.2, 'the parent card has exactly five actions, Open included, and no rotation');
+// ------------------------------------------------------------------ [5.2] ONE toggle + three actions
+section(5.2, 'the parent card carries ONE Start/Stop toggle, then Delete, Manage and Open — no rotation');
 
 check(
-  (group.match(/actionButton\('/g) ?? []).length === 5,
-  'exactly five actions, no more',
-  String((group.match(/actionButton\('/g) ?? []).length)
+  (group.match(/actionButton\(/g) ?? []).length === 4,
+  'exactly four actions (one toggle + three), no more',
+  String((group.match(/actionButton\(/g) ?? []).length)
 );
-for (const label of ['Start', 'Stop', 'Delete', 'Manage', 'Open']) {
+for (const label of ['Delete', 'Manage', 'Open']) {
   check(new RegExp(`actionButton\\('${label}'`).test(group), `and one of them is "${label}"`);
 }
+check(/actionButton\(isStopAction\(\) \? 'Stop' : 'Start'/.test(group), 'the first is ONE toggle, labelled by the group like a session card');
+check(/const isStopAction = \(\) => canStop\(\) \|\| isStarting\(\)/.test(group), 'Stop while a child is up OR a start is still coming up');
+check(
+  /const toggleLocked = \(\) => view\.busy === true && view\.operation !== 'start'/.test(group),
+  'and a START in flight keeps Stop available — that is the cancel'
+);
+check(/toggle\.disabled = toggleLocked\(\)/.test(group), 'so only a stop/delete in flight locks it');
+check(/patch\.operation !== undefined/.test(group), 'the card is told which operation is in flight');
 check(!/Rotate/i.test(group), 'and NONE of them rotates a proxy', '');
 check(
-  /open\.disabled = view\.busy === true \|\| view\.canOpen !== true/.test(group),
+  /open\.disabled = busy \|\| view\.canOpen !== true/.test(group),
   'Open is unavailable while the card is busy, or when no child completed',
   ''
 );
@@ -184,14 +193,25 @@ check(
   'and that decision comes from the group’s winner or a completed child',
   ''
 );
-check(/end: \[remove, manage, open, stop, start\]/.test(group), 'all five are in the shared footer, in one documented order', '');
+check(/end: \[remove, manage, open, toggle\]/.test(group), 'all four are in the shared footer, in one documented order', '');
+
+// THE PAGE keeps the toggle honest: it passes the in-flight operation and lets a Stop supersede a Start.
+check(
+  /operation: state\.groupOps\.get\(group\.id\)\?\.operation \?\? null/.test(pageCode),
+  'the page passes which operation is in flight'
+);
+check(/action === 'stop' && inFlight === 'start'/.test(pageCode), 'a Stop is ACCEPTED while a Start is in flight');
+check(
+  /if \(expected && entry && entry\.operation !== expected\) return/.test(pageCode),
+  'and the superseded start cannot settle the stop'
+);
 
 // ------------------------------------------------------------------ [5.3] the SHARED shell
 section(5.3, 'the parent card is built with the SHARED card shell — there is no second one');
 
 check(/import \{ cardFields, cardShell \} from '\.\/card-shell\.js'/.test(group), 'it imports the shared shell and fields');
 check(/cardShell\(\{/.test(group), 'and composes the card with it');
-check(/cardFields\(\[/.test(group), 'with the shared label/value rows');
+check(/cardFields\(\s*\[/.test(group), 'with the shared label/value rows');
 check(!/el\('article'|el\("article"|createElement\('article'\)/.test(group), 'and never builds a card element of its own', '');
 check(
   /footer: \{ class: 'session-actions session-group-actions'/.test(group),

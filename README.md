@@ -71,7 +71,7 @@ half-working interface.
 | **Sessions** | **New session** → a profile, how many sessions, and whether each gets a proxy; each card has **Start** / **Stop** / **Delete**, and its **Browser** row says whether that session's Chrome is up. Several sessions in one go become ONE compact **group** card above the gallery — **Start** / **Stop** / **Delete** / **Manage** — and **Manage** opens every child in a full-screen view, by status |
 | **Proxies** | the shared proxy pool: choose the FORMAT of your list, paste it, and **Replace proxy pool**; each card has **Remove**, and the panel has **Remove all** |
 | **Notifications** | messages from the main server |
-| **Account** | the account this client acts for and the connection to the main server (the key itself is never shown) |
+| **Account** | two tabs: **Status** (the account this client acts for, the Gmail accounts connected to it, and the connection to the main server — the key itself is never shown) and **OAuth** (configure Google OAuth once with **Configure OAuth**, then add or remove audience accounts) |
 
 ## First run
 

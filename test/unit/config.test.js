@@ -427,9 +427,16 @@ try {
   );
 
   check((await data.remove({ path: 'schema.variables.account.email' })).removed === true, 'a value can be removed');
+  // A REMOVED VALUE IS AN UNPOPULATED DECLARATION AGAIN, and an unpopulated declaration is NOT an error: the
+  // read answers with the empty value of its declared `type` (`''` for a string) and says so, so a payload's
+  // `IFY.variables.get` always resolves with the shape it expects. `data_missing` is kept for the two cases
+  // that have NO empty value — a `file` (a pointer to bytes that would not exist) and a path naming a GROUP
+  // of declarations — and this is neither of them.
+  const removed = await data.get({ path: 'schema.variables.account.email', context });
   check(
-    (await data.get({ path: 'schema.variables.account.email', context })).error === 'data_missing',
-    'a removed value reports data_missing again'
+    removed.ok === true && removed.value === '' && removed.empty === true,
+    'a removed value reads as the empty value of its declared type',
+    JSON.stringify(removed).slice(0, 160)
   );
   check(
     (await data.remove({ path: 'schema.variables.account.email' })).removed === false,

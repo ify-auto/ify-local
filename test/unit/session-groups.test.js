@@ -551,6 +551,63 @@ try {
     JSON.stringify((untouched?.children ?? []).map((child) => child.id))
   );
 
+  // ---------------------------------------------------------------- [9.7] STOP ALWAYS WINS
+  section(9.7, 'a Stop cancels a child whose START IS STILL IN FLIGHT, and stops only its own parent');
+
+  {
+    // ONE child of the control group is mid-launch. Only THIS parent's children may be stopped.
+    const startingChild = controlIds[0];
+
+    const joined = restarted.sessions.get(startingChild);
+    const realStartingStatus = joined.status.bind(joined);
+    joined.status = () => ({ ...realStartingStatus(), state: 'IDLE', transition: 'starting' });
+
+    // Record every stop this parent issues, so the list shows exactly who was stopped and with what force.
+    const stops = [];
+    const realStop = joined.stop;
+    joined.stop = async (options = {}) => {
+      stops.push({ id: startingChild, force: options?.force === true });
+      return { ok: true, sessionId: startingChild, state: 'STOP' };
+    };
+    const restore = controlIds
+      .filter((id) => id !== startingChild)
+      .map((id) => {
+        const child = restarted.sessions.get(id);
+        if (!child) return () => {};
+        const original = child.stop;
+        child.stop = async (options = {}) => {
+          stops.push({ id, force: options?.force === true });
+          return original.call(child, options);
+        };
+        return () => {
+          child.stop = original;
+        };
+      });
+
+    const answer = await restarted.sessions.stopGroup(controlGroup.group.id);
+
+    check(answer.ok === true, 'the group Stop succeeds', JSON.stringify(answer.error ?? ''));
+    check(
+      stops.some((entry) => entry.id === startingChild && entry.force === true),
+      'a child whose start is still in flight is CANCELLED with force',
+      JSON.stringify(stops)
+    );
+    check(
+      stops.every((entry) => controlIds.includes(entry.id)),
+      'and ONLY children of THIS parent were stopped — another group is untouched',
+      JSON.stringify(stops.map((entry) => entry.id))
+    );
+    check(
+      (answer.results ?? []).every((entry) => controlIds.includes(entry.sessionId)),
+      "reporting only THIS parent's children",
+      JSON.stringify((answer.results ?? []).map((entry) => entry.sessionId))
+    );
+
+    delete joined.stop;
+    for (const undo of restore) undo();
+    joined.status = realStartingStatus;
+  }
+
   // ---------------------------------------------------------------- [10] delete
   section(10, 'a delete stops first, removes every child, and only then the parent');
 

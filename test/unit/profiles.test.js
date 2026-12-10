@@ -126,7 +126,7 @@ check(store.count() === before + 1, 'after every refusal the count is unchanged'
 section(4, 'a profile has NO Google application credentials of its owown');
 
 // The ownership is the point of this section: the client id and secret belong to the AGENCY
-// (`src/gmail/agency.js`, Account -> Agency). A profile holds only its own AUTHORIZATION
+// (`src/gmail/agency.js`, Account -> OAuth). A profile holds only its own AUTHORIZATION
 // (`profile_gmail`), so there is exactly one place an application credential can be written and no way
 // for two profiles to disagree about which OAuth client is live.
 check(profiles.oauth === undefined, 'the profile surface offers no per-profile OAuth configuration');

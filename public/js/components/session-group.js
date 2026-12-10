@@ -6,8 +6,8 @@
  *
  * WHAT THE CARD SHOWS, and nothing else:
  *
- *   Sessions · Running · Idle · Stopped · Failed · Profile · Proxy        (seven facts)
- *   Start · Stop · Delete · Manage · Open                                 (five actions)
+ *   Sessions · Running · Idle · Stopped · Failed · Profile · Proxy   (seven facts)
+ *   Start/Stop · Delete · Manage · Open                            (one toggle + three actions)
  *
  * THE DESIGN IS THE SESSION CARD'S, MINUS THE PROGRESS. It is built with the same `cardShell`: the same header,
  * the same BADGE STRIP (a parent carries one state badge, derived from its children), the same label-over-value
@@ -22,7 +22,7 @@
  * WHY THE COUNTS ARE DERIVED HERE. They are computed from the child snapshots the page already holds
  * (`groupCounts`), so a child's change moves exactly one number and the card never claims a state its children
  * contradict. `update(patch)` patches those numbers in place — it never rebuilds the card, so the DOM identity of the
- * card (and of its five buttons) survives every child update.
+ * card (and of its four buttons) survives every child update.
  */
 
 import { badge, el, setBusy } from '../core/ui.js';
@@ -98,12 +98,13 @@ const textNode = (className, value, title = null) =>
  * @param {object} options
  * @param {object} options.group - the parent snapshot (`id`, `label`, `mode`, `localProfileId`, `includeProxy`).
  * @param {object[]} [options.children] - its child session snapshots, for the derived counts.
- * @param {object} [options.handlers] - `{ start, stop, remove, manage }`, each called with the group.
+ * @param {object} [options.handlers] - `{ start, stop, remove, manage, open }`, each called with the group.
  * @param {boolean} [options.busy] - true while a parent-wide operation is in flight.
+ * @param {'start'|'stop'|'delete'|null} [options.operation] - WHICH operation is in flight, so a Stop can win a start.
  * @returns {HTMLElement} the card, with `update(patch)` attached.
  */
-export function sessionGroupCard({ group = null, children = [], handlers = {}, busy = false } = {}) {
-  const view = { group, children: Array.isArray(children) ? children : [], handlers, busy, canOpen: false };
+export function sessionGroupCard({ group = null, children = [], handlers = {}, busy = false, operation = null } = {}) {
+  const view = { group, children: Array.isArray(children) ? children : [], handlers, busy, operation, canOpen: false };
 
   // ---- the identity --------------------------------------------------------
   const nameNode = textNode('session-name', view.group?.label || view.group?.id, view.group?.id ?? '');
@@ -140,23 +141,36 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     { columns: 2 }
   );
 
-  // ---- the five actions ----------------------------------------------------
+  // ---- the toggle, and the other three actions ------------------------------
   // EACH IS `managed`: the PENDING state is the parent's (it lasts until the server reports the operation's own
   // result), not the click's — a start of five browsers, or a browser process being replaced for Open, outlives the
   // request that asked for it.
-  const start = actionButton('Start', {
+  const START_TITLE = 'start every session in this group that is not already running';
+  const STOP_TITLE = 'stop every session of this group — a start still coming up is cancelled; their data is kept';
+
+  /** A child whose start is STILL IN FLIGHT — a launch a Stop must be able to cancel. */
+  const childStarting = (child) => child?.transition === 'starting' && child?.state !== OPEN;
+  /** Anything a Stop would act on: a child that is up, or one still coming up. */
+  const canStop = () => view.children.some((child) => child?.state === OPEN || childStarting(child));
+  /** A start is in flight for this parent: its own operation, or a child still coming up. */
+  const isStarting = () => view.operation === 'start' || view.children.some(childStarting);
+  /**
+   * ONE TOGGLE — the SAME single action a session card carries, never two buttons.
+   *
+   * "Stop" while there is anything to stop OR a start is still coming up (that is the cancel); "Start" otherwise.
+   * A parent's Stop is authoritative: the server cancels a child whose start is in flight (`force`) and only ever
+   * names THIS parent's children, so a sibling parent is untouched.
+   */
+  const isStopAction = () => canStop() || isStarting();
+  /** A STOP (or delete) already running is the only parent-wide operation that takes the toggle away. */
+  const toggleLocked = () => view.busy === true && view.operation !== 'start';
+
+  const toggle = actionButton(isStopAction() ? 'Stop' : 'Start', {
     size: 'sm',
-    kind: 'primary',
+    kind: isStopAction() ? 'danger' : 'primary',
     managed: true,
-    title: 'start every session in this group that is not already running',
-    run: async () => view.handlers.start?.(view.group)
-  });
-  const stop = actionButton('Stop', {
-    size: 'sm',
-    kind: 'danger',
-    managed: true,
-    title: 'stop every running session in this group; their data is kept',
-    run: async () => view.handlers.stop?.(view.group)
+    title: isStopAction() ? STOP_TITLE : START_TITLE,
+    run: async () => (isStopAction() ? view.handlers.stop?.(view.group) : view.handlers.start?.(view.group))
   });
   const remove = actionButton('Delete', {
     size: 'sm',
@@ -195,9 +209,9 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     // region at all — a parent runs nothing, so it has nothing to report.
     badges: [stateNode],
     body: fieldsNode,
-    // THE FIVE ACTIONS, right-aligned. Read left to right they are Delete · Manage · Open · Stop · Start; the array is
+    // THE FOUR ACTIONS, right-aligned. Read left to right they are Delete · Manage · Open · Start/Stop; the array is
     // in DOM order, which is what a surface (and a test) can rely on.
-    footer: { class: 'session-actions session-group-actions', end: [remove, manage, open, stop, start] }
+    footer: { class: 'session-actions session-group-actions', end: [remove, manage, open, toggle] }
   });
 
   /** The counts, the classes the card owns, and the proxy line — patched, never rebuilt. */
@@ -245,25 +259,43 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
       view.canOpen === true
         ? 'show the completed session’s browser in a window'
         : 'no session of this group has completed its workflow successfully yet';
+
+    // The one toggle follows its children: "Stop" while anything is up or coming up, "Start" otherwise.
+    retuneToggle();
   }
 
-  /** Disables every action while a parent-wide operation runs, and shows what is running. */
+  /** Disables what must not be clicked while a parent-wide operation runs, and shows what is running. */
   function applyDisabled() {
-    for (const button of [start, stop, remove, manage]) button.disabled = view.busy === true;
-    if (view.busy === true) {
-      setBusy(start, true, { label: 'Starting' });
-      setBusy(stop, true, { label: 'Stopping' });
-      setBusy(remove, true, { label: 'Deleting' });
-      setBusy(open, true, { label: 'Opening' });
-    } else {
-      setBusy(start, false);
-      setBusy(stop, false);
-      setBusy(remove, false);
-      setBusy(open, false);
+    const busy = view.busy === true;
+    const op = view.operation;
+
+    // THE STOP ALWAYS WINS. While a START is in flight the toggle stays ENABLED and still reads "Stop" — that
+    // is the cancel — so it is NOT shown as busy; only a stop (or delete) puts a spinner on it.
+    const spinner = busy && op !== 'start';
+    setBusy(toggle, spinner, { label: op === 'stop' ? 'Stopping' : 'Working' });
+    toggle.disabled = toggleLocked();
+
+    for (const button of [remove, manage]) {
+      setBusy(button, busy, { label: op === 'delete' ? 'Deleting' : 'Working' });
+      button.disabled = busy;
     }
+    setBusy(open, busy, { label: 'Opening' });
     // OPEN's enablement is decided LAST, because `setBusy(node, false)` re-enables a button: it has one more reason to
-    // be unavailable than the other four — there is no completed child whose browser could be shown.
-    open.disabled = view.busy === true || view.canOpen !== true;
+    // be unavailable than the others — there is no completed child whose browser could be shown.
+    open.disabled = busy || view.canOpen !== true;
+  }
+
+  /** The toggle, relabelled for what it would do now — in place, so a child's change never rebuilds it. */
+  function retuneToggle() {
+    const stop = isStopAction();
+    const label = stop ? 'Stop' : 'Start';
+    const labelNode = toggle.querySelector('.btn-label');
+    if (labelNode) labelNode.textContent = label;
+    // `setBusy` restores the RESTING label from this, so it must follow the state.
+    toggle.dataset.restLabel = label;
+    toggle.classList.toggle('btn-danger', stop);
+    toggle.classList.toggle('btn-primary', !stop);
+    toggle.title = stop ? STOP_TITLE : START_TITLE;
   }
 
   render();
@@ -284,6 +316,7 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     }
     if (patch.children !== undefined) view.children = Array.isArray(patch.children) ? patch.children : [];
     if (patch.busy !== undefined) view.busy = patch.busy === true;
+    if (patch.operation !== undefined) view.operation = patch.operation ?? null;
 
     render();
     applyDisabled();

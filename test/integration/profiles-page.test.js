@@ -1069,7 +1069,7 @@ try {
   check(noOauth.enabled === true, 'and it is ENABLED — the dead end was a disabled button', String(noOauth.enabled));
   check(noOauth.primary === true, 'drawn as the primary action, because it is the next step', String(noOauth.primary));
   check(
-    noOauth.fields.some((field) => field.label === 'Google' && /Account > Agency/.test(field.value)),
+    noOauth.fields.some((field) => field.label === 'Google' && /Account > OAuth/.test(field.value)),
     'and the card body says why, without needing a tooltip',
     JSON.stringify(noOauth.fields)
   );

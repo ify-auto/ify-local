@@ -206,7 +206,22 @@ export function sessionCard({
     progress,
   };
 
-  const isOpen = () => view.session?.state === OPEN;
+  /**
+   * THE BROWSER, AS THE CARD SEES IT — `open` (the runtime's context exists) or `running` (the process is
+   * alive). Either one says "up".
+   */
+  const browserUp = () => {
+    const browser = view.session?.browser ?? null;
+    return browser !== null && (browser.open === true || browser.running === true);
+  };
+  /**
+   * RUNNING IS OPEN **OR** A LIVE BROWSER.
+   *
+   * The persisted lifecycle is the authority for the RUN, but a browser that IS up cannot be presented as
+   * idle: a stale state (a missed state frame, a reconcile) used to leave the card reading IDLE with a live
+   * Chrome behind it — and offering Start, with no way to stop it.
+   */
+  const isOpen = () => view.session?.state === OPEN || browserUp();
   const pendingOf = () => view.transition ?? view.session?.transition ?? null;
   /**
    * A START THAT IS STILL IN FLIGHT IS CANCELLABLE.
@@ -219,7 +234,11 @@ export function sessionCard({
   const isStopAction = () => isOpen() || isStarting();
   /** A stop that is already running (or a restart) is the only transition that makes the toggle unavailable. */
   const toggleLocked = () => pendingOf() !== null && pendingOf() !== "starting";
-  const isDisabled = () => view.busy === true || toggleLocked();
+  /**
+   * THE STOP ALWAYS WINS. A start in flight must leave the toggle ENABLED — that is the cancel — so a
+   * page-level `busy` disables it only when no transition explains it.
+   */
+  const isDisabled = () => toggleLocked() || (view.busy === true && pendingOf() === null);
   /** Everything that is not the toggle stays unavailable for the WHOLE transition. */
   const isLocked = () => view.busy === true || pendingOf() !== null;
 
@@ -231,7 +250,7 @@ export function sessionCard({
   });
 
   // ---- the badges ----------------------------------------------------------
-  const stateNode = stateBadge(session?.state);
+  const stateNode = stateBadge(isOpen() ? OPEN : session?.state);
   const status = (s) => new BrowserStatus(s?.browser ?? null);
   let browserNode = status(session).badge();
 
@@ -548,11 +567,13 @@ export function sessionCard({
       nameNode.title = nextSession?.id ?? "";
     }
 
-    // The lifecycle badge, and the action it labels.
-    if (stateChanged) {
-      stateNode.textContent = String(nextSession?.state ?? "");
-      stateNode.className = `badge badge-${TONES[nextSession?.state] ?? "idle"} session-state`;
-      stateNode.title = STATE_TITLES[nextSession?.state] ?? STATE_TITLES[IDLE];
+    // The lifecycle badge, and the action it labels. A LIVE BROWSER READS AS RUNNING: the badge follows the
+    // browser when it is up, so a stale persisted state can never hide a session that is actually running.
+    if (stateChanged || browserChanged) {
+      const shown = isOpen() ? OPEN : nextSession?.state ?? IDLE;
+      stateNode.textContent = shown;
+      stateNode.className = `badge badge-${TONES[shown] ?? "idle"} session-state`;
+      stateNode.title = STATE_TITLES[shown] ?? STATE_TITLES[IDLE];
       retuneToggle();
     }
 

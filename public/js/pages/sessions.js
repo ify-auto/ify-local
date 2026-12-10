@@ -323,7 +323,7 @@ export default {
 
       // A PARENT-WIDE OPERATION finished: the busy state ends, and what it did is reported.
       if (change === 'group-result') {
-        settleGroupOperation(sessionId, session);
+        settleGroupOperation(sessionId, session, session?.operation ?? null);
         return;
       }
 
@@ -462,11 +462,22 @@ export default {
      * either, because it belongs to the payload of an individual child (`actions / proxy / rotation`). **Open** shows
      * the completed child's browser in a window; which child that is, is the server's decision.
      */
-    function groupCardOf(group) {
-      return sessionGroupCard({
+    /**
+     * THE PATCH a parent card is built AND updated with — the derived facts PLUS which operation is in flight,
+     * because a Stop must be able to win a start (the toggle stays enabled while `operation` is 'start').
+     */
+    function groupPatch(group) {
+      return {
         group,
         children: childrenOf(group),
         busy: state.groupBusy.has(group.id),
+        operation: state.groupOps.get(group.id)?.operation ?? null
+      };
+    }
+
+    function groupCardOf(group) {
+      return sessionGroupCard({
+        ...groupPatch(group),
         handlers: {
           start: (target) => runGroupAction(target, 'start'),
           stop: (target) => runGroupAction(target, 'stop'),
@@ -505,7 +516,7 @@ export default {
           node = groupCardOf(group);
           groupNodes.set(group.id, node);
         } else {
-          node.update({ group, children: childrenOf(group), busy: state.groupBusy.has(group.id) });
+          node.update(groupPatch(group));
         }
         if (node !== cursor) groupsHost.insertBefore(node, cursor);
         cursor = node.nextElementSibling;
@@ -519,7 +530,7 @@ export default {
       const node = groupId ? groupNodes.get(groupId) : null;
       const group = groupId ? sessionState.group(groupId) : null;
       if (!node || !group) return false;
-      node.update({ group, children: childrenOf(group), busy: state.groupBusy.has(groupId) });
+      node.update(groupPatch(group));
       return true;
     }
 
@@ -924,9 +935,12 @@ export default {
     }
 
     /** Ends the busy state of one parent's operation and reports what it did. */
-    function settleGroupOperation(groupId, result) {
+    function settleGroupOperation(groupId, result, expected = null) {
       const key = String(groupId ?? '');
       const entry = key ? state.groupOps.get(key) : null;
+      // A SUPERSEDED OPERATION DOES NOT SETTLE THE ONE THAT REPLACED IT. A Stop issued during a Start makes the
+      // Start's own result stale, and its frame (or timer) must not clear the Stop's pending state.
+      if (expected && entry && entry.operation !== expected) return;
       if (entry?.timer) clearTimeout(entry.timer);
       if (key) {
         state.groupOps.delete(key);
@@ -1013,22 +1027,33 @@ export default {
       if (!id) return null;
       const path = GROUP_ACTIONS[action];
       if (!path) return null;
-      // One operation per parent: a second click while one runs would interleave two.
-      if (state.groupBusy.has(id)) return null;
+      // One operation per parent — EXCEPT A STOP, WHICH ALWAYS WINS. A Stop issued while a Start is still in
+      // flight is ACCEPTED: the server cancels every child whose start has not finished (force) and stops the
+      // rest, so the operator's "not now" is never ignored.
+      const inFlight = state.groupOps.get(id)?.operation ?? null;
+      const supersede = state.groupBusy.has(id) && action === 'stop' && inFlight === 'start';
+      if (state.groupBusy.has(id) && !supersede) return null;
+
+      // A superseded start loses its own bound: its timer must not settle the Stop that replaced it.
+      if (supersede) {
+        const previous = state.groupOps.get(id);
+        if (previous?.timer) clearTimeout(previous.timer);
+        state.groupOps.delete(id);
+      }
 
       state.groupBusy.add(id);
       updateGroupCard(id);
       noticeHost.replaceChildren();
 
       // The wait is bounded: the `group-result` frame normally ends it long before this.
-      const timer = setTimeout(() => settleGroupOperation(id, null), GROUP_OPERATION_TIMEOUT_MS);
+      const timer = setTimeout(() => settleGroupOperation(id, null, action), GROUP_OPERATION_TIMEOUT_MS);
       state.groupOps.set(id, { operation: action, at: Date.now(), timer });
 
       let answer = null;
       try {
         answer = await api.post(`/api/session-groups/${seg(id)}/${path}`, {});
       } catch (error) {
-        settleGroupOperation(id, null);
+        settleGroupOperation(id, null, action);
         toast(
           action === 'start' ? 'the group was not started' : 'the group was not stopped',
           error?.name === 'NetworkError' ? 'the local runtime did not answer' : error?.message ?? '',
@@ -1039,7 +1064,7 @@ export default {
 
       // A REFUSAL (busy, completed, unknown) is final and lands now; an ACCEPTED operation settles from its frame.
       if (answer?.ok !== true) {
-        settleGroupOperation(id, null);
+        settleGroupOperation(id, null, action);
         toast(
           action === 'start' ? 'the group was not started' : 'the group was not stopped',
           answer?.message ?? answer?.error ?? '',

@@ -187,34 +187,29 @@ try {
   );
 
   // THE POOL IS WALKED ONCE. The third proxy is the last one this session has not used, and after it there is
-  // nothing left: the ask is refused and the session is stopped rather than sent round the same egresses.
+  // nothing left: the ask is REFUSED, and the session KEEPS RUNNING on the egress it has — a rotation never
+  // stops the session.
   const last = await rotate(one.id);
   check(last.ok === true && last.proxyId === third.id, 'the walk reaches the last unused proxy', JSON.stringify(last).slice(0, 200));
 
   const spent = await rotate(one.id);
   equal(spent.ok, false, 'a spent pool cannot rotate again');
   equal(spent.error, 'proxy_exhausted', 'and says the pool is spent rather than that nothing changed');
-  equal(spent.restart, 'stopping', 'and that the session is being stopped');
+  equal(spent.restart, 'none', 'and says the session is NOT being stopped');
+  equal(spent.stopping, false, 'with no stop implied');
   equal(spent.used, 3, 'the answer reports how much of the pool was spent');
   equal(one.proxyId, third.id, 'the session keeps the egress it had');
-  check(/already been tried/.test(spent.message ?? ''), 'the message explains why it is refused', spent.message);
+  check(/stays on its current proxy/.test(spent.message ?? ''), 'the message says the session keeps running', spent.message);
 
-  // ------------------------------------------------------------------ [2] no proxy left means no session
-  section(2, 'no proxy left STOPS the session, in that order: the answer, then the stop');
+  // ------------------------------------------------------------------ [2] a spent pool never stops the session
+  section(2, 'a spent pool is REFUSED — a rotation never stops the session');
 
-  equal(scheduled.length, 1, 'exactly one stop was scheduled');
-  equal(typeof scheduled[0]?.run, 'function', 'and it is a real callback');
-  equal(manager.rotationOf(one.id)?.restart, 'stopping', 'the rotation is still in flight while the stop is pending');
+  equal(scheduled.length, 0, 'NOTHING was scheduled: no stop, no restart');
+  equal(manager.rotationOf(one.id), null, 'and the rotation lock is released at once');
   const again = await rotate(one.id);
-  equal(again.error, 'rotation_in_progress', 'a second ask while the stop is pending is refused by name');
-
-  // THE DEFERRED STOP, run here instead of 250 ms later: this is the ordering the suite exists to prove.
-  await scheduled.shift().run();
-  equal(manager.rotationOf(one.id), null, 'the stop releases the rotation lock');
-  // This suite never launches a browser, so there was no session to stop — the real STOP of an OPEN session is
-  // pinned by `test/integration/proxy-rotation.test.js`. What is asserted here is the ordering and the outcome:
-  equal(one.isOpen, false, 'and the session is not left running');
-  equal(launches.length, 0, 'still no browser was launched');
+  equal(again.error, 'proxy_exhausted', 'a second ask is answered the same way, not refused as in-flight');
+  equal(one.proxyId, third.id, 'and the session still holds its egress');
+  equal(launches.length, 0, 'no browser was launched');
 
   const solo = make('PROF-ROTATION-2', first.id);
   // Everything this profile could otherwise move to is taken out of the eligible set: a one-proxy client.
@@ -223,15 +218,16 @@ try {
   const nowhere = await rotate(solo.id);
   equal(nowhere.ok, false, 'a client with one proxy cannot rotate');
   equal(nowhere.error, 'proxy_exhausted', 'and says the pool is spent');
+  equal(nowhere.restart, 'none', 'and it does NOT stop the session');
   equal(solo.proxyId, first.id, 'the session keeps the egress it had');
-  check(/would|already been tried/.test(nowhere.message ?? ''), 'the message explains why it is refused', nowhere.message);
-  await scheduled.shift()?.run();
+  check(/stays on its current proxy/.test(nowhere.message ?? ''), 'the message explains why it is refused', nowhere.message);
+  equal(scheduled.length, 0, 'still nothing scheduled');
 
   await proxy.update(first.id, { enabled: false });
   const nothing = await rotate(solo.id);
   equal(nothing.error, 'proxy_unavailable', 'with every proxy disabled the refusal is `proxy_unavailable`');
   equal(nothing.stopping, false, 'and a session that is not running has nothing to stop');
-  await scheduled.shift()?.run();
+  equal(scheduled.length, 0, 'and nothing is scheduled');
   await proxy.update(first.id, { enabled: true });
   await proxy.update(second.id, { enabled: true });
   await proxy.update(third.id, { enabled: true });

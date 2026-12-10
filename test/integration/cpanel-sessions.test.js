@@ -176,7 +176,7 @@ const FIXTURES = `
    *
    * The page capacity follows the RENDERED grid, so proving that a narrow grid PAGES needs more cards than fit
    * on one page — and how many fit is exactly what a stylesheet decides. These are added through the same
-   * `session.created` frame the server sends, and removed again with their own frame, so nothing else in the
+   * \`session.created\` frame the server sends, and removed again with their own frame, so nothing else in the
    * suite sees a fixture it did not describe.
    */
   window.__addSessions = (count) => {

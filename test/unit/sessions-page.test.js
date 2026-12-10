@@ -183,6 +183,30 @@ check(
   /const isStopAction = \(\) => isOpen\(\) \|\| isStarting\(\)/.test(cardSource),
   'a start in flight keeps a Stop available, so the launch can be cancelled'
 );
+
+// THE CARD SHOWS THE TRUTH ON SCREEN: a LIVE BROWSER reads as running, whatever the persisted state says,
+// and the Stop is therefore always available while the browser is up.
+check(/const browserUp = \(\) =>/.test(cardSource), 'the card derives "up" from the browser snapshot');
+check(
+  /const isOpen = \(\) => view\.session\?\.state === OPEN \|\| browserUp\(\)/.test(cardSource),
+  'a session whose Chrome is up reads as running even when its stored state is stale'
+);
+check(/stateBadge\(isOpen\(\) \? OPEN :/.test(cardSource), 'and the lifecycle badge follows it');
+check(
+  !/const isDisabled = \(\) => view\.busy === true \|\| toggleLocked\(\)/.test(cardSource),
+  'a start in flight can no longer disable the toggle behind the operator'
+);
+check(
+  /const isDisabled = \(\) => toggleLocked\(\) \|\| \(view\.busy === true && pendingOf\(\) === null\)/.test(cardSource),
+  'the STOP WINS: only a stop/restart in flight (or an unexplained busy) disables it'
+);
+
+// THE MANAGE VIEW files a live browser under Running, not Idle.
+const manageSource = readFileSync(join(here, '..', '..', 'public', 'js', 'components', 'session-manage.js'), 'utf8');
+check(
+  /session\.browser\?\.open === true \|\| session\.browser\?\.running === true/.test(manageSource),
+  'a child whose Chrome is up is categorised Running'
+);
 check(/sessionCard\(\{/.test(pageCode), 'the page builds its card with the shared component');
 check(/handlers: \{/.test(pageCode), 'handing it the actions rather than re-implementing them');
 check(!/Started|Duration|Last activity/.test(cardSource), 'no timing metadata on a card');

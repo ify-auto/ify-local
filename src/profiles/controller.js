@@ -427,7 +427,7 @@ export function createProfilesController({ dataForProfile, profiles = store, now
     syncEmailVariables
 
     // A profile has NO OAuth application configuration any more: the client id and secret belong to the
-    // agency (Account -> Agency) and the profile holds only its own authorization, which
+    // agency (Account -> OAuth) and the profile holds only its own authorization, which
     // `/api/profiles/:id/gmail` manages. The `oauth`/`setOauth`/`clearOauth` surface was removed with
     // that ownership, so there is exactly one place a credential can be written.
   };

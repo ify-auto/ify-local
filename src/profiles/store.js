@@ -239,7 +239,7 @@ export function remove(id) {
 // ---- the profile's declared-variable values ---------------------------------
 //
 // There is NO per-profile Google OAuth configuration in this module any more. The client id and secret
-// belong to the AGENCY (`../gmail/agency.js`, written on Account -> Agency and sealed at rest); a profile
+// belong to the AGENCY (`../gmail/agency.js`, written on Account -> OAuth and sealed at rest); a profile
 // holds only its own AUTHORIZATION — its Google account and refresh token, in `profile_gmail`, managed by
 // `../gmail/registry.js`. Keeping a credential path here would mean two places to write the same
 // application, and no way to say which one was live.

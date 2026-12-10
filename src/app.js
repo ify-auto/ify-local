@@ -50,6 +50,12 @@ import * as sessionStore from './session/store.js';
 import { createGmailApi } from './gmail/api.js';
 import { createGmailRegistry } from './gmail/registry.js';
 import { migrateLegacyConfiguration, agencyOAuth, clearAgencyOAuth, credentials, saveAgencyOAuth } from './gmail/agency.js';
+import { createBrowserConsoleTransport } from './gmail/console.js';
+import { createConsoleBrowserManager } from './gmail/console-browser.js';
+import { createConsoleSession } from './gmail/console-session.js';
+import { createAudienceService } from './gmail/audience.js';
+import { createOauthSetupService } from './gmail/setup.js';
+import { googleConsoleProfileDir } from './paths.js';
 import { profilesWithAuthorization } from './gmail/store.js';
 import { createGoogleOAuth } from './gmail/oauth.js';
 import { createMailService } from './mail/service.js';
@@ -87,6 +93,17 @@ export function createApplication({
   // It exists so a suite can prove the mailbox flows end to end without a client id, a mailbox or a
   // network — never so production can point Google somewhere else.
   googleFetch = null,
+  // TEST seams for the Google CONSOLE browser and session: a suite supplies its own launcher (so it never
+  // opens the operator's real Chrome) and a disposable profile directory. Production uses neither.
+  consoleLauncher = null,
+  consoleProfileDir = undefined,
+  consoleExecutable = null,
+  // A TEST seam for the PLAIN sign-in window (phase 1): a suite supplies its own spawner so no real
+  // Chrome window opens. Production omits it.
+  consoleSignInLauncher = null,
+  // A TEST seam: the URL the session navigates to (defaults to Google Cloud Console). A suite points it at
+  // its own local server so it never touches Google.
+  consoleUrl = null,
   log = createLogger('app')
 } = {}) {
   db.open(databaseFile ?? undefined);
@@ -657,6 +674,60 @@ export function createApplication({
   });
 
   /**
+   * THE GOOGLE CLOUD CONSOLE BOUNDARY, and the services behind it.
+   *
+   * The transport drives an AUTHENTICATED BROWSER SESSION (`./gmail/console-browser.js` +
+   * `./gmail/console-session.js`): the operator signs in to Google ONCE in a headed Chrome window IFY
+   * opens on a dedicated profile, and every later audience/console operation reuses that sign-in. No
+   * cookie, token or password ever reaches Node — the request is made BY THE CONSOLE PAGE (`./gmail/console.js`).
+   *
+   * `available` is a LIVE getter, so the two services below see exactly the truth as the session changes,
+   * and they are consumed UNCHANGED. The credential write reuses the EXISTING sealed agency store, so a
+   * secret produced during setup never lives anywhere else. Both services persist through the SAME settings
+   * store the rest of the app uses.
+   */
+  const consoleBrowser = createConsoleBrowserManager({
+    profileDir: consoleProfileDir ?? googleConsoleProfileDir,
+    ...(consoleLauncher === null ? {} : { launcher: consoleLauncher }),
+    ...(consoleSignInLauncher === null ? {} : { signInLauncher: consoleSignInLauncher }),
+    executable: consoleExecutable,
+    // The console window is Google's own surface: no proxy, no Morocco locale, no geolocation.
+    settings: {},
+    log: createLogger('console')
+  });
+  const consoleSession = createConsoleSession({
+    browser: consoleBrowser,
+    ...(consoleUrl ? { consoleUrl } : {}),
+    log: createLogger('console')
+  });
+  const consoleTransport = createBrowserConsoleTransport({
+    session: consoleSession,
+    // The audience belongs to the project Configure OAuth created and recorded. The record holds the
+    // project id/number only — never a client secret.
+    projectNumber: () => {
+      const record = settings.read('oauthSetup', null);
+      const number = record && record.facts && record.facts.projectNumber;
+      return typeof number === 'string' && number ? number : null;
+    },
+    log: createLogger('gmail')
+  });
+  const settingsStore = { get: (key, fallback) => settings.read(key, fallback), set: (key, value) => settings.write(key, value) };
+  const audience = createAudienceService({
+    transport: consoleTransport,
+    storage: settingsStore,
+    now: () => new Date(),
+    log: createLogger('gmail')
+  });
+  const oauthSetup = createOauthSetupService({
+    transport: consoleTransport,
+    saveCredentials: (input) => saveAgencyOAuth(input),
+    isConfigured: () => agencyOAuth().configured === true,
+    storage: settingsStore,
+    now: () => new Date(),
+    log: createLogger('gmail')
+  });
+
+  /**
    * What an agency configuration change did to the profiles that were already connected.
    *
    * A client-id change invalidates every stored token (Google binds a refresh token to the client that
@@ -1013,6 +1084,13 @@ export function createApplication({
     } catch {
       // No listener open.
     }
+    // The Google CONSOLE browser is closed with the process; its PROFILE stays, so the next start reuses
+    // the sign-in. No stored credential and no audience membership is touched.
+    try {
+      await consoleBrowser.close({ reason: 'shutdown' });
+    } catch {
+      // No console browser open.
+    }
     try {
       notificationObserver.close();
     } catch {
@@ -1103,7 +1181,69 @@ export function createApplication({
         return { ...cleared, impact: agencyImpact('removed') };
       },
       /** What the startup configuration migration did (never a credential). */
-      migration: () => oauthMigration
+      migration: () => oauthMigration,
+
+      /**
+       * THE ONE-TIME SETUP (Account -> OAuth -> Configure OAuth) and the REPEATABLE AUDIENCE MANAGEMENT.
+       *
+       * `configure()` runs the four stages and returns the progress; `setup()` is the read the panel paints.
+       * The audience methods read and write the consent screen's test-user list as a WHOLE, verifying each
+       * change by reading it back. Both refuse, honestly, when there is no Google console session — the UI
+       * shows the reason instead of inventing a result.
+       */
+      setup: () => oauthSetup.status(),
+      configure: () => oauthSetup.configure(),
+      resetSetup: () => oauthSetup.reset(),
+      audience: () => audience.status(),
+      listAudience: () => audience.list(),
+      addAudience: (input = {}) => audience.add(input),
+      removeAudience: (input = {}) => audience.remove(input),
+      audienceActivity: () => ({ ok: true, activity: audience.activity() }),
+      /** Empties the audience (used by the disconnect cleanup). */
+      clearAudience: () => audience.removeAll(),
+
+      /**
+       * THE GOOGLE CONSOLE BROWSER SESSION (Account -> OAuth). `session()` is the non-secret state;
+       * `connectGoogle()` launches the browser and leaves the operator to sign in; `verifyGoogle()`
+       * re-checks; `disconnectGoogle({ clear })` closes it (and, with `clear`, forgets the sign-in). No
+       * cookie, token or password is ever returned.
+       */
+      session: () => consoleSession.status(),
+      connectGoogle: () => consoleSession.connect(),
+      verifyGoogle: () => consoleSession.verify(),
+
+      /**
+       * DISCONNECTING THE GOOGLE ACCOUNT LEAVES NOTHING BEHIND.
+       *
+       * While the session is STILL authenticated the audience is EMPTIED (Google cannot be told to remove
+       * test users once the account is gone), and every profile's Gmail authorization is revoked and
+       * forgotten. The next connect therefore starts from a clean slate. Then the browser is closed — the
+       * profile is KEPT, or removed when the operator asked for the full sign-out (`clear`).
+       */
+      disconnectGoogle: async (options = {}) => {
+        const cleared = { audience: null, profiles: [] };
+
+        if (consoleSession.isAuthenticated() === true) {
+          try {
+            cleared.audience = (await audience.removeAll()).ok === true;
+          } catch {
+            cleared.audience = false;
+          }
+        }
+
+        for (const profile of profiles.list().profiles) {
+          const found = gmail.forProfile(profile.id);
+          if (found.ok !== true) continue;
+          try {
+            await found.controller.disconnect();
+            cleared.profiles.push(profile.id);
+          } catch {
+            // A revocation that cannot be sent is still forgotten locally by `disconnect()`.
+          }
+        }
+
+        return { ...(await consoleSession.disconnect(options)), cleared };
+      }
     },
     updates,
     /**

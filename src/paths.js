@@ -58,6 +58,21 @@ export const configDir = resolve(dataDir, 'config');
  */
 export const chromeProfileDir = fromEnv('CHROME_PROFILE_ROOT', resolve(dataDir, 'chrome-profiles'));
 
+/**
+ * The ONE persistent Chrome profile the Google Console session uses.
+ *
+ * It is where the operator signs in to Google ONCE, and what later audience/console operations reuse. It
+ * is a DEDICATED profile — never the operator's own Chrome profile (Chrome 136+ refuses remote debugging
+ * against a default user-data-dir, and automating a person's real profile is exactly what this must not
+ * do). Nothing here is copied from that profile; the session starts empty and the operator signs in.
+ *
+ * Stored under IFY's private data directory, like every other piece of local state.
+ */
+export const googleConsoleProfileDir = fromEnv(
+  'GOOGLE_CONSOLE_PROFILE_ROOT',
+  resolve(dataDir, 'google-console', 'profile')
+);
+
 /** The Gmail token-encryption key. Generated once, 0600 where the platform supports it. */
 export const gmailKeyFile = fromEnv('LOCAL_GMAIL_KEY_FILE', resolve(configDir, 'gmail.key'));
 

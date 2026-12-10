@@ -151,9 +151,20 @@ export function createGmailApi({
       return refusal('gmail_unauthorized', 'the access token was refused', { status: 401 });
     }
     if (!response.ok) {
-      return refusal('gmail_api_failed', `the Gmail API refused the request (${response.status})`, {
+      // SURFACE GOOGLE'S OWN REASON. `status`+`code` alone hide the one sentence that says what to fix
+      // ("Gmail API has not been used in project … before or it is disabled", "insufficient authentication
+      // scopes", …). Google's message describes the REQUEST (a parameter or a project), never the token, so
+      // it is safe to attach — and it is what an operator (and the payload's log) can act on.
+      const detail = body && typeof body.error === 'object' && body.error ? body.error : null;
+      const reason =
+        (detail && Array.isArray(detail.errors) && detail.errors[0] && detail.errors[0].reason) ||
+        (detail && Array.isArray(detail.details) && detail.details[0] && detail.details[0].reason) ||
+        null;
+      const said = detail && typeof detail.message === 'string' ? detail.message.slice(0, 300) : null;
+      return refusal('gmail_api_failed', said || `the Gmail API refused the request (${response.status})`, {
         status: response.status,
-        code: typeof body?.error?.status === 'string' ? body.error.status : null
+        code: typeof detail?.status === 'string' ? detail.status : null,
+        reason
       });
     }
     if (!body || typeof body !== 'object') {

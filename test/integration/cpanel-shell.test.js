@@ -11,8 +11,9 @@
  *   - the sidebar footer shows the LOCAL base address, never the main server's;
  *   - the Dashboard's Mailbox card reports authentication only — `Access`, then `Denied` — with no address,
  *     no connection state and no other operational detail;
- *   - the Account page renders EXACTLY Authentication, Agency, Status in that order, with the Profile ID
- *     inside Authentication and no Owner or Profile section;
+ *   - the Account page renders EXACTLY TWO tabs, Status (default) and OAuth — Authentication, Gmail
+ *     Connections and Account Status inside Status, OAuth Configuration and Audience Management inside
+ *     OAuth — with the Profile ID inside Authentication and no separate Agency section;
  *   - rendering these pages starts no timer.
  *
  * Run with: node test/integration/cpanel-shell.test.js
@@ -157,6 +158,51 @@ const FIXTURES = `
       }
     });
 
+    // THE ACCOUNT PAGE'S NEW ROUTES. The specific audience/setup paths are matched BEFORE the generic
+    // agency one, because a substring test would otherwise hand them all the same body.
+    if (url.includes('/api/agency/oauth/configure/status')) return json({
+      ok: true,
+      setup: {
+        configured: true, available: true, state: 'completed', credentialsSaved: true,
+        stages: [
+          { id: 'project', label: 'Creating Google Cloud project', status: 'done' },
+          { id: 'branding', label: 'Configuring OAuth application', status: 'done' },
+          { id: 'client', label: 'Creating OAuth client', status: 'done' },
+          { id: 'verify', label: 'Verifying credentials', status: 'done' }
+        ],
+        project: { id: 'ify', number: '123' }, clientId: 'cid.apps.googleusercontent.com', error: null, reason: null
+      }
+    });
+    if (url.includes('/api/agency/oauth/audience')) return json({
+      ok: true,
+      audience: {
+        configured: true, connected: true, reason: null, limit: 100, count: 2, remaining: 98,
+        members: ['audience.one@example.test', 'audience.two@example.test'], updatedAt: null
+      }
+    });
+    if (url.includes('/api/agency/oauth/activity')) return json({ ok: true, activity: [] });
+    if (url.includes('/api/agency/oauth/session')) return json({
+      ok: true,
+      session: {
+        state: 'authenticated', authenticated: true, account: 'admin@example.test',
+        at: '2026-01-01T00:00:00.000Z', message: 'Google account connected.',
+        browser: { running: true, launches: 1, profileDir: 'C:/ify/google-console/profile', launchedAt: '2026-01-01T00:00:00.000Z', closedReason: null, lastError: null }
+      }
+    });
+
+    // One local profile, whose Gmail authorization reads back as connected.
+    if (url.includes('/gmail') && url.includes('/api/profiles/')) return json({
+      ok: true,
+      connection: {
+        connected: true, email: 'main@example.test', reconnectRequired: false,
+        agency: { configured: true, secretStored: true, problem: null }
+      }
+    });
+    if (url.includes('/api/profiles')) return json({
+      ok: true,
+      profiles: [{ id: '${PROFILE_ID}', label: 'Main', gmail: 'main@example.test', createdAt: '2026-01-01T00:00:00.000Z' }]
+    });
+
     if (url.includes('/api/agency/oauth')) return json({
       ok: true,
       agency: {
@@ -164,7 +210,8 @@ const FIXTURES = `
         type: 'desktop',
         clientId: 'cid.apps.googleusercontent.com',
         secretStored: true,
-        problem: null
+        problem: null,
+        updatedAt: '2026-01-01T00:00:00.000Z'
       }
     });
 
@@ -334,8 +381,8 @@ try {
     'never a third state'
   );
 
-  // ------------------------------------------------------------------ [4] the Account sections
-  section(4, 'Account renders exactly Authentication, Agency, Status — in that order');
+  // ------------------------------------------------------------------ [4] the Account tabs
+  section(4, 'Account is TWO tabs — Status (default) and OAuth — and nothing else');
 
   const account = await evaluate(
     `(async () => {
@@ -346,29 +393,46 @@ try {
       const module = await import('/js/pages/account.js');
       await module.default.render(root);
 
+      const tabLabels = [...root.querySelectorAll('.tab')].map((node) => node.textContent.trim());
+      const active = root.querySelector('.tab.is-active')?.textContent.trim() ?? null;
       const panels = [...root.querySelectorAll('.panel')];
       const titleOf = (panel) => panel.querySelector('.panel-title')?.textContent.trim() ?? '';
+      const shownIn = (title) => {
+        const panel = panels.find((node) => titleOf(node) === title);
+        const host = panel?.closest('.tab-panel');
+        return Boolean(host) && host.hidden === false;
+      };
       const auth = panels.find((panel) => titleOf(panel) === 'Authentication');
       return {
+        tabs: tabLabels,
+        active,
         order: panels.map(titleOf),
         authRows: auth ? [...auth.querySelectorAll('dt')].map((dt) => dt.textContent.trim()) : [],
         authText: auth?.textContent ?? '',
-        text: root.textContent
+        text: root.textContent,
+        authenticationVisible: shownIn('Authentication'),
+        audienceVisible: shownIn('Audience Management')
       };
     })()`,
     true
   );
 
-  check(
-    (account.order ?? []).join('|') === 'Authentication|Agency|Status',
-    'three sections, in the required order',
-    JSON.stringify(account.order)
-  );
-  check((account.order ?? []).includes('Owner') === false, 'no Owner section', JSON.stringify(account.order));
-  check((account.order ?? []).includes('Profile') === false, 'and no Profile section', JSON.stringify(account.order));
+  check((account.tabs ?? []).join('|') === 'Status|OAuth', 'exactly two tabs: Status and OAuth', JSON.stringify(account.tabs));
+  check(account.tabs?.length === 2, 'and no third top-level tab', String(account.tabs?.length));
+  check(account.active === 'Status', 'Status is the default tab', String(account.active));
+  check(account.authenticationVisible === true, 'the Status tab is the visible one');
+  check(account.audienceVisible === false, 'and the OAuth tab is hidden until it is chosen');
+
+  const order = account.order ?? [];
+  for (const title of ['Google Account', 'Authentication', 'Account Status', 'OAuth Configuration', 'Audience Management']) {
+    check(order.includes(title), `the ${title} section lives inside a tab`, JSON.stringify(order));
+  }
+  check(order.includes('Gmail Connections') === false, 'and Gmail connections are NOT on the Account page (they live on Profiles)', JSON.stringify(order));
+  check(order.includes('Agency') === false, 'and there is no separate Agency section any more', JSON.stringify(order));
+
   check((account.authRows ?? []).includes('Profile ID'), 'the Profile ID lives in Authentication', JSON.stringify(account.authRows));
   check(String(account.authText).includes(PROFILE_ID), 'showing the id the server reported');
-  check(String(account.text).includes('Owner Status'), 'while the owner STATUS is still reported under Status');
+  check(String(account.text).includes('Owner Status'), 'while the owner STATUS is still reported under Account Status');
 
   // ------------------------------------------------------------------ [5] nothing polls
   section(5, 'rendering the shell and these pages starts no timer');

@@ -892,3 +892,161 @@
   justify-content: flex-end;
   gap: var(--space-2);
 }
+
+/* ---- Account (OAuth tab): the setup stages, the audience and its activity --------------------- */
+
+.stage-list {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.stage {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.stage-glyph {
+  width: 1.2em;
+  text-align: center;
+  color: var(--text-subtle);
+}
+
+.stage-done .stage-glyph,
+.stage-active .stage-glyph {
+  color: var(--accent-text);
+}
+
+.stage-done .stage-label,
+.stage-active {
+  color: var(--text-strong);
+}
+
+.audience-block {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border-top: var(--border-width) solid var(--border-subtle);
+}
+
+.audience-block:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.audience-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-strong);
+}
+
+.audience-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.audience-toolbar .input {
+  flex: 1 1 12rem;
+}
+
+.audience-list {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 18rem;
+  overflow: auto;
+}
+
+.audience-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.audience-item.is-selected {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.audience-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.audience-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.outcome-list,
+.activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.outcome,
+.activity-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  font-size: var(--text-xs);
+}
+
+.outcome-email {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.outcome-result {
+  color: var(--text-strong);
+  font-weight: var(--weight-medium);
+}
+
+.outcome-reason {
+  color: var(--text-muted);
+}
+
+.outcome-added .outcome-result,
+.outcome-removed .outcome-result {
+  color: var(--accent-strong);
+}
+
+.outcome-rejected .outcome-result,
+.outcome-failed .outcome-result {
+  color: var(--danger);
+}
+
+.activity-when {
+  min-width: 5rem;
+  color: var(--text-muted);
+}
+
+.activity-op {
+  flex: 1 1 auto;
+  color: var(--text-strong);
+}
+
+.activity-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}

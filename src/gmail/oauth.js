@@ -100,14 +100,14 @@ export function classifyTokenFailure({ code, description } = {}) {
       error: 'gmail_client_secret_required',
       message:
         'Google requires this OAuth client\'s secret at the token endpoint. Save the Client secret of the Desktop app ' +
-        'client on Account > Agency (it is in the client\'s downloaded JSON), then connect the profile again.',
+        'client on Account > OAuth (it is in the client\'s downloaded JSON), then connect the profile again.',
       hint: 'client_secret'
     };
   }
   if (code === 'invalid_client') {
     return {
       error: 'gmail_client_rejected',
-      message: 'Google does not recognise this OAuth client. Check the Desktop client id and secret on Account > Agency.',
+      message: 'Google does not recognise this OAuth client. Check the Desktop client id and secret on Account > OAuth.',
       hint: 'client'
     };
   }
@@ -195,7 +195,7 @@ export function isLoopbackRedirect(value) {
  * @param {string|null} [options.clientSecret] - a fixed Desktop client secret (tests).
  * @param {() => ({ clientId: string|null, clientSecret?: string|null }|null)} [options.credentials] - the
  *   AGENCY configuration, read at CALL time. This is what production uses: the operator may change the
- *   Desktop client on Account -> Agency while the process runs, and the next authorization must use the
+ *   Desktop client on Account -> OAuth while the process runs, and the next authorization must use the
  *   new values without a restart. `null` means "not configured".
  * @param {string} [options.scope] - `gmail.readonly`.
  * @param {typeof fetch} [options.fetchImpl]

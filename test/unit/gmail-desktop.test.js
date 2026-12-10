@@ -573,7 +573,7 @@ check(safeDescription('x'.repeat(500)).length === 300, 'an over-long description
 
 const secretFailure = classifyTokenFailure({ code: 'invalid_request', description: 'client_secret is missing.' });
 check(secretFailure.error === 'gmail_client_secret_required', "a missing secret is named as such, not 'invalid_request'");
-check(/Account > Agency/.test(secretFailure.message), 'and the message says WHERE to fix it');
+check(/Account > OAuth/.test(secretFailure.message), 'and the message says WHERE to fix it');
 check(classifyTokenFailure({ code: 'invalid_grant' }).error === 'gmail_grant_rejected', 'a refused grant asks for a reconnect');
 check(classifyTokenFailure({ code: 'invalid_client' }).error === 'gmail_client_rejected', 'an unknown client is its own refusal');
 check(
@@ -610,7 +610,7 @@ check(refusing[0].params.get('client_secret') === null, 'with no secret stored, 
 check(secretless.ok === false && secretless.error === 'gmail_client_secret_required', 'and the refusal NAMES the cause');
 check(secretless.code === 'invalid_request', "Google's own code is kept beside it", secretless.code);
 check(secretless.description === 'client_secret is missing.', "and Google's description is carried through");
-check(/Account > Agency/.test(secretless.message), 'the message says what to do', secretless.message);
+check(/Account > OAuth/.test(secretless.message), 'the message says what to do', secretless.message);
 check(!JSON.stringify(secretless).includes('a-code'), 'no authorization code is echoed in the refusal');
 
 const configuredClient = createGoogleOAuth({

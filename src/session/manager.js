@@ -1037,18 +1037,9 @@ export class SessionManager {
       if (!next) {
         const usable = (this.#proxy.availableFor(ownerKey) ?? []).filter((record) => record.enabled === true);
         const exhausted = usable.length > 0;
-        const rotation = {
-          proxyId: null,
-          previous,
-          requestedBy,
-          reason: reason ?? null,
-          restart: 'stopping',
-          at: this.#iso()
-        };
-        this.#rotations.set(key, rotation);
-        // THE ANSWER COMES FIRST, THE STOP AFTER IT: the caller is the document the stop destroys.
-        this.#schedule(() => this.#stopForProxy(session, rotation), this.#rotationGraceMs);
-        deferred = true;
+        // A ROTATION NEVER STOPS THE SESSION. When the pool has nothing left the ask is REFUSED and the
+        // session keeps running on its current egress; only the operator (or the payload's own choice) stops
+        // it. The lock is released by the `finally` below.
         this.#log.warn('session', {
           step: exhausted ? 'proxy-exhausted' : 'proxy-unavailable',
           sessionId: key,
@@ -1062,18 +1053,18 @@ export class SessionManager {
         return refusal(
           code,
           session.groupId
-            ? `no available proxy: this group has already used every eligible egress (${spent.length} spent) — the session is being stopped`
+            ? `no available proxy: this group has already used every eligible egress (${spent.length} spent) — the session stays on its current proxy`
             : exhausted
-              ? `every proxy this session may use has already been tried (${session.consumedProxyIds.length}) — the session is being stopped`
-              : 'this profile has no proxy to rotate in — the session is being stopped',
+              ? `every proxy this session may use has already been tried (${session.consumedProxyIds.length}) — the session stays on its current proxy`
+              : 'this profile has no proxy to rotate in — the session stays on its current proxy',
           {
             sessionId: key,
             groupId: session.groupId,
             proxyId: previous,
             used: spent.length,
             available: usable.length,
-            restart: 'stopping',
-            stopping: session.isOpen || session.transition === 'starting'
+            restart: 'none',
+            stopping: false
           }
         );
       }
@@ -1176,20 +1167,19 @@ export class SessionManager {
         };
       }
 
-      this.#schedule(() => this.#restartRotated(session, rotation), this.#rotationGraceMs);
-      deferred = true;
-      this.#log.info('session', { step: 'proxy-rotated', sessionId: key, proxyId: next.id, previous, restart: 'scheduled' });
-
+      // A RUNNING BROWSER WHOSE EGRESS COULD NOT BE MOVED LIVE. The choice is RECORDED and applied on the
+      // next launch; the session is NOT restarted — a rotation never closes the profile or stops the session.
+      // The card shows the new proxy with a "restart to apply" note while `appliedProxyId` stays the old one,
+      // so nothing claims an egress that is not in effect.
+      this.#log.info('session', { step: 'proxy-rotated', sessionId: key, proxyId: next.id, previous, restart: 'pending' });
       return {
         ok: true,
         sessionId: key,
         proxyId: next.id,
         previous,
         applied: applied.scope ?? 'session-profile',
-        // THE FALLBACK CONTRACT: this document ends, and the payload runs again from `document_start` on the
-        // new proxy. Nothing after the call should be treated as completed.
-        restart: 'scheduled',
-        resume: 'document_start',
+        appliesTo: 'next_start',
+        restart: 'pending',
         state: session.state,
         requestedBy
       };

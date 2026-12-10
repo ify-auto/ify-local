@@ -354,24 +354,23 @@ async function main() {
     check(!sent.some((event) => Number(event?.data?.round) === 2), 'and no second document ever existed');
 
     // ------------------------------------------------------------------ [4] a spent pool
-    section(4, 'with every proxy spent the session is STOPPED, not sent round the same egresses');
+    section(4, 'with every proxy spent the ask is REFUSED and the session KEEPS RUNNING');
 
     const spent = await manager.rotateProxy(sessionId, { reason: 'suite-exhausted' });
     equal(spent.ok, false, 'the ask is refused');
     equal(spent.error, 'proxy_exhausted', 'by name — the pool is spent, not merely unchanged');
-    equal(spent.restart, 'stopping', 'and it says the session is being stopped');
+    equal(spent.restart, 'none', 'and it does NOT stop the session');
     equal(spent.used, 2, 'both proxies count as spent by this session');
 
-    const gone = await waitFor(
-      () => manager.get(sessionId)?.state === 'STOP' && manager.rotationOf(sessionId) === null
-    );
-    check(
-      gone,
-      'the session really stopped, and nothing is left pending',
-      JSON.stringify({ state: manager.get(sessionId)?.state, pending: manager.rotationOf(sessionId) })
-    );
-    equal(launches.length, 1, 'and no second browser was ever launched: a spent pool is a stop, not a rotation');
-    equal(browser.isRunning(sessionId), false, 'the browser is gone, and its relay with it');
+    equal(manager.rotationOf(sessionId), null, 'and nothing is left pending — the lock is released');
+    equal(manager.get(sessionId)?.state, 'OPEN', 'the session is still OPEN');
+    equal(launches.length, 1, 'and no second browser was launched: a rotation never restarts');
+    equal(browser.isRunning(sessionId), true, 'the same browser is still up — the rotation never closed it');
+
+    // A second ask is answered the same way, not refused as in-flight.
+    const again = await manager.rotateProxy(sessionId, { reason: 'suite-exhausted-2' });
+    equal(again.error, 'proxy_exhausted', 'a second ask is answered the same way');
+    equal(browser.isRunning(sessionId), true, 'and the browser is still the one it was');
   } finally {
     try {
       if (sessionId) await manager.remove(sessionId, { reason: 'suite' });

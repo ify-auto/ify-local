@@ -85,6 +85,18 @@ export const SUITES = Object.freeze([
   { name: 'unit/encoding', file: 'unit/encoding.test.js', group: 'unit' },
   { name: 'unit/gmail', file: 'unit/gmail.test.js', group: 'unit' },
   { name: 'unit/gmail-desktop', file: 'unit/gmail-desktop.test.js', group: 'unit' },
+  // THE CONSENT SCREEN'S AUDIENCE: whole-list read-modify-write, de-dup, the cap, read-back verification.
+  { name: 'unit/audience', file: 'unit/audience.test.js', group: 'unit' },
+  // THE ONE-TIME SETUP: the four stages, resume without duplicate resources, and credential secrecy.
+  { name: 'unit/oauth-setup', file: 'unit/oauth-setup.test.js', group: 'unit' },
+  // THE ACCOUNT PAGE'S SHAPE: exactly two tabs (Status, OAuth), as a source contract.
+  { name: 'unit/account-page', file: 'unit/account-page.test.js', group: 'unit' },
+  // THE GOOGLE CONSOLE BROWSER SESSION: the state machine, with a fake browser (no Chrome).
+  { name: 'unit/console-session', file: 'unit/console-session.test.js', group: 'unit' },
+  // THE TWO-PHASE BROWSER: a PLAIN sign-in (no Playwright) then a Playwright operations phase.
+  { name: 'unit/console-signin', file: 'unit/console-signin.test.js', group: 'unit' },
+  // THE BROWSER CONSOLE TRANSPORT: the interface for setup/audience, and the real SAPISIDHASH mechanism.
+  { name: 'unit/console-transport', file: 'unit/console-transport.test.js', group: 'unit' },
   { name: 'unit/mail', file: 'unit/mail.test.js', group: 'unit' },
   { name: 'unit/frontend', file: 'unit/frontend.test.js', group: 'unit' },
   { name: 'unit/security', file: 'unit/security.test.js', group: 'unit' },
@@ -103,6 +115,8 @@ export const SUITES = Object.freeze([
   // THE `Open` HANDOFF, IN REAL CHROME: headless → a window on the SAME profile, one process at a time.
   { name: 'integration/browser-reveal-live', file: 'integration/browser-reveal-live.test.js', group: 'integration' },
   { name: 'integration/cpanel-sessions', file: 'integration/cpanel-sessions.test.js', group: 'integration' },
+  // THE GOOGLE CONSOLE BROWSER, IN REAL CHROME: launch, reuse, mutex, external closure, reset/sign-out.
+  { name: 'integration/console-browser', file: 'integration/console-browser.test.js', group: 'integration' },
   { name: 'integration/sessions-browser-ui', file: 'integration/sessions-browser-ui.test.js', group: 'integration' },
   { name: 'integration/profiles-page', file: 'integration/profiles-page.test.js', group: 'integration' },
   // THE `datetime` FIELD IN A REAL BROWSER: the picker a declaration produces, and what Update sends.

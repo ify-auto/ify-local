@@ -1205,6 +1205,110 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
     }
   });
 
+  // ---- THE ONE-TIME SETUP and the REPEATABLE AUDIENCE (Account -> OAuth) -----------------------
+  //
+  // These are STRUCTURED answers, so they always answer 200 and the page branches on `ok` — the same
+  // convention the variables routes follow. A refusal (no console session, an invalid address, a write
+  // that could not be verified) is a body the page renders, not an HTTP failure it has to unwrap.
+  //
+  // The server owns every Google call, the validation, the read-back verification and the persistence;
+  // the page only renders state and triggers these operations. No secret is ever in a response.
+
+  server.get('/api/agency/oauth/configure/status', (req, res, next) => {
+    try {
+      res.json({ ok: true, setup: app.agency.setup() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.post('/api/agency/oauth/configure', async (req, res, next) => {
+    try {
+      res.json(await app.agency.configure());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.get('/api/agency/oauth/audience', (req, res, next) => {
+    try {
+      res.json({ ok: true, audience: app.agency.audience() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // The audience is READ from Google on demand and cached; the panel calls this to refresh the count.
+  server.get('/api/agency/oauth/audience/list', async (req, res, next) => {
+    try {
+      res.json(await app.agency.listAudience());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.post('/api/agency/oauth/audience/add', async (req, res, next) => {
+    try {
+      res.json(await app.agency.addAudience({ addresses: req.body?.addresses }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.post('/api/agency/oauth/audience/remove', async (req, res, next) => {
+    try {
+      res.json(await app.agency.removeAudience({ addresses: req.body?.addresses }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.get('/api/agency/oauth/activity', (req, res, next) => {
+    try {
+      res.json(app.agency.audienceActivity());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ---- THE GOOGLE CONSOLE BROWSER SESSION (Account -> OAuth) -----------------------------------
+  //
+  // The operator signs in to Google ONCE in the Chrome window IFY opens; these routes read the state and
+  // trigger the launch/close. A refusal is structured (200), and NO response here ever carries a cookie, a
+  // token or a password — only the state, the account email when Google exposes it, and the sentence.
+
+  server.get('/api/agency/oauth/session', (req, res, next) => {
+    try {
+      res.json({ ok: true, session: app.agency.session() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.post('/api/agency/oauth/session/connect', async (req, res, next) => {
+    try {
+      res.json(await app.agency.connectGoogle());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.post('/api/agency/oauth/session/verify', async (req, res, next) => {
+    try {
+      res.json(await app.agency.verifyGoogle());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.post('/api/agency/oauth/session/disconnect', async (req, res, next) => {
+    try {
+      res.json(await app.agency.disconnectGoogle({ clear: req.body?.clear === true }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // ---- ONE PROFILE'S MAILBOX ---------------------------------------------------
   //
   // The profile is in the URL because this surface is the panel's: the operator chose it, and the server

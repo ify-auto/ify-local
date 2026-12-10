@@ -151,7 +151,7 @@ const { proxyId, previous, restart, resume, live } = await IFY.events.emit('acti
 // restart: 'live'   the egress moved IMMEDIATELY — nothing was stopped and this document keeps running
 // resume:  'none'   there is nothing to resume: the document that asked is the one that is still running
 // restart: 'not_running' / appliesTo: 'next_start'   the session had no browser; the next start dials it
-// restart: 'scheduled' / resume: 'document_start'    FALLBACK only (see below)
+// restart: 'pending' / appliesTo: 'next_start'   FALLBACK: recorded for the next launch, never restarted
 ```
 
 The local server picks the next proxy this session has NOT already run through (`nextFor` with the
@@ -167,18 +167,17 @@ payload may keep working after the `await` and does not need to write anything b
 not open is rotated without being started (`restart: 'not_running'`, `appliesTo: 'next_start'`), and a
 second rotation while one is in flight is refused (`rotation_in_progress`).
 
-`restart: 'scheduled'` still exists, and only for the FALLBACK: a browser whose egress cannot be moved (a
-context from an older wiring, a relay that is gone) is stopped and started so the new proxy is real. Then
-`resume: 'document_start'` means this document ends, the answer was returned first, and the payload runs
-again from the top on the new proxy.
+`restart: 'pending'` / `appliesTo: 'next_start'` is the ONLY fallback, and it restarts nothing: a browser
+whose egress could not be moved live (a context from an older wiring, a relay that is gone) RECORDS the
+choice for the next launch, and the card shows "restart to apply" because `appliedProxyId` is still the old
+one. A rotation never closes the profile and never stops the session.
 
-**The pool is walked ONCE, and then the session stops.** Each ask consumes an egress, so a run that keeps
-being refused by the portal never returns to an address that already refused it. When nothing is left the
-ask is refused — `proxy_exhausted` (every proxy spent) or `proxy_unavailable` (no proxy configured) — with
-`restart: 'stopping'`, and the session is stopped right after the answer: a browser left running on an
-egress the portal has already blocked cannot do the one thing it exists for. A payload reads the two
-answers the same way: anything that is not `ok: true` and does not say `restart: 'stopping'` means no
-other egress could be used at all.
+**The pool is walked ONCE, and the session KEEPS RUNNING.** Each ask consumes an egress, so a run that keeps
+being refused by the portal never returns to an address that already refused it. When nothing is left the ask
+is refused — `proxy_exhausted` (every proxy spent) or `proxy_unavailable` (no proxy configured) — with
+`restart: 'none'`: the session stays on its current egress, and only the operator (or the payload's own
+choice) stops it. A payload reads it the same way: `ok: false` means no other egress could be used, and its
+document keeps running.
 
 ### When a payload asks for one
 

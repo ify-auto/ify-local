@@ -274,7 +274,7 @@ export function createGmailController({
       if (oauth.isConfigured() !== true) {
         return refusal(
           'gmail_not_configured',
-          'A Google Desktop OAuth client id must be saved under Account > Agency before a profile can connect',
+          'A Google Desktop OAuth client id must be saved under Account > OAuth before a profile can connect',
           { configured: false }
         );
       }

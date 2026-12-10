@@ -50,7 +50,9 @@ export const CATEGORIES = Object.freeze([
 export function categoryOf(session) {
   if (!session) return 'idle';
   if (session.completed === true) return 'completed';
-  if (session.state === 'OPEN') return 'running';
+  // RUNNING is a LIVE BROWSER as well as the persisted OPEN state: a stale state must not file a session
+  // whose Chrome is up under Idle.
+  if (session.state === 'OPEN' || session.browser?.open === true || session.browser?.running === true) return 'running';
   if (session.error) return 'failed';
   if (session.state === 'STOP') return 'stopped';
   return 'idle';
