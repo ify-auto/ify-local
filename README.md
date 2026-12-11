@@ -73,6 +73,10 @@ half-working interface.
 | **Notifications** | messages from the main server |
 | **Account** | two tabs: **Status** (the account this client acts for, the Gmail accounts connected to it, and the connection to the main server — the key itself is never shown) and **OAuth** (configure Google OAuth once with **Configure OAuth**, then add or remove audience accounts) |
 
+The interface's own rules — the sign-in gate, the shell, the seven pages, the dialog stack, the card
+gallery, the wording and the design tokens — are specified in
+[`docs/ui-contract.md`](docs/ui-contract.md).
+
 ## First run
 
 1. **Payload** — make sure the active release has been downloaded and verified. A fresh installation
