@@ -151,7 +151,8 @@ const { proxyId, previous, restart, resume, live } = await IFY.events.emit('acti
 // restart: 'live'   the egress moved IMMEDIATELY — nothing was stopped and this document keeps running
 // resume:  'none'   there is nothing to resume: the document that asked is the one that is still running
 // restart: 'not_running' / appliesTo: 'next_start'   the session had no browser; the next start dials it
-// restart: 'pending' / appliesTo: 'next_start'   FALLBACK: recorded for the next launch, never restarted
+// restart: 'scheduled'          FALLBACK: the browser is being stopped and started again on the SAME profile
+// resume:  'document_start'     ... so this document dies and the payload runs again once it is back
 ```
 
 The local server picks the next proxy this session has NOT already run through (`nextFor` with the
@@ -160,17 +161,27 @@ session's spent ids — stored, enabled, not held by another profile), selects i
 (`browser/relay.js`, one loopback address), so a rotation is a swap of that relay's upstream and takes
 effect on the browser's next connection. Nothing is stopped, restarted or relaunched, and a HEADFUL window
 stays open exactly like a headless process stays up — the two modes take the same path, because the
-rotation never touches the browser. Requests already in flight finish on the egress they started on.
+rotation never touches the browser.
+
+**A swap drains what was open on the old egress**, and that is what makes it real: a browser POOLS its
+connections, so if the relay left them open Chrome would send the next request (and every HTTP/2 stream
+after it) through the address that was just refused — a rotation that changed nothing on the wire. The
+tunnels are closed instead: a response already in flight gets a short grace
+(`RELAY_DRAIN_GRACE_MS`), nothing survives `RELAY_DRAIN_CAP_MS`, and the page's next request has to dial
+again, through the new proxy.
 
 The answer describes an egress that is ALREADY in effect, and the document that asked is still there — so a
 payload may keep working after the `await` and does not need to write anything before it. A session that is
 not open is rotated without being started (`restart: 'not_running'`, `appliesTo: 'next_start'`), and a
 second rotation while one is in flight is refused (`rotation_in_progress`).
 
-`restart: 'pending'` / `appliesTo: 'next_start'` is the ONLY fallback, and it restarts nothing: a browser
-whose egress could not be moved live (a context from an older wiring, a relay that is gone) RECORDS the
-choice for the next launch, and the card shows "restart to apply" because `appliedProxyId` is still the old
-one. A rotation never closes the profile and never stops the session.
+`restart: 'scheduled'` / `resume: 'document_start'` is the ONLY fallback, and it is a REAL relaunch:
+Playwright applies a proxy when a context is created and never again, so a browser whose egress could not be
+moved (a context from an older wiring, a relay that is gone) is **stopped and started again on the same
+persistent profile** — same directory, so its cookies, storage and proxy reservation survive — with the new
+proxy as a launch option, so the very first request leaves through it. The answer is written FIRST (the
+caller is usually the document this destroys) and the relaunch runs after it; `appliedProxyId` stays the old
+one until the browser is back, so no snapshot claims an egress that is not in effect.
 
 **The pool is walked ONCE, and the session KEEPS RUNNING.** Each ask consumes an egress, so a run that keeps
 being refused by the portal never returns to an address that already refused it. When nothing is left the ask
@@ -232,6 +243,44 @@ THIS session registered it (`action_not_found` otherwise), then dispatches the s
 `actions / ui / trigger` event, whose local handler pushes the envelope into the session's own document
 through the delivery hook the page already exposes. The payload's handler answers, and that answer is
 returned to the caller (`result`). No code from a surface is ever evaluated.
+
+### `lan: 'organizer'` — one main session routes its children
+
+**The full protocol is [`organizer-contract.md`](organizer-contract.md); this is the summary a payload session
+needs.** A session created as one of a batch (`count > 1`) belongs to a **main session** — the parent
+container the cPanel shows. A child reports to it, and only a member of that main session can have a decision
+delivered to another of its children. None of it is a second transport: it is the same `actions` event, the
+same manifest declaration and the same delivery hook as the button above.
+
+Every Organizer event has exactly five fields — `{ id, from, step, status, target }`. `from` must be the
+emitting document's own `IFY.context().sessionId` (the server cross-checks it and refuses a mismatch), and
+`status` (what IS happening) and `target` (what this attempt is FOR) are separate questions answered with the
+same five words: `running`, `success`, `fail`, `skip`, `stopped`.
+
+| call | direction | answer |
+| --- | --- | --- |
+| `IFY.events.emit('actions', { lan: 'organizer', action: 'report', data: { id, from, step, status, target } })` | child → its main session | `{ ok, mainSessionId, position, duplicate, stale, step, children: [{ id, label, state }] }` — the roster is who the caller may address |
+| `IFY.events.emit('actions', { lan: 'organizer', action: 'decision', data: { to, correlates?, event: { id, from, step, status, target } } })` | a member of the main session → ONE child | `{ ok, delivered, handled, responses, duplicate, correlates }` — a recipient's own answers are never returned to a sibling |
+
+A decision arrives in the target's document as one more `actions` push, so the payload handles it where it
+already handles `ui.trigger`:
+
+```js
+IFY.events.on('actions', async (envelope) => {
+  if (envelope.lan !== 'organizer' || envelope.action !== 'decision') return { ok: true };
+  const { step, status, target } = envelope.data;                    // the five standard fields
+  const { mainSessionId, routedBy, correlates } = envelope.context;  // routing metadata, outside the event
+  if (status === 'stopped') stopMyStep(step);
+  return { ok: true };
+});
+```
+
+A `report` never broadcasts, and the server never decides on its own: the main session decides, the server
+validates that both ends belong to the SAME main session, and only then routes. An id that names no session,
+a child of another main session, the caller itself, a child that is not running, and a decision id that was
+already delivered are all refused or answered by name (`unknown_recipient`, `cross_group_routing`,
+`self_routing`, `session_not_open`, and a `duplicate: true` answer that does not deliver twice). A session
+created alone has no main session and is refused with `not_a_child_session`.
 
 `IFY.variables` also accepts nested paths (`IFY.variables.schema.variables.visa.type`), and every call
 returns the same `{ ok, data }` / `{ ok, code, message }` shape, so a payload never has to know which
@@ -482,6 +531,20 @@ the client; the id is the route's own (a session can only be asked about itself)
 only when the browser refuses the clipboard, so it can still be selected by hand. A session that runs
 direct has no row and says so.
 
+### Parent cards (one batch, many children)
+
+A parent card is `public/js/components/session-group.js`, driven by `POST /api/session-groups/:id/start`,
+`…/stop`, `…/open` and `DELETE /api/session-groups/:id`. Its state is DERIVED from its children, never
+stored, so it can never show a status the children contradict.
+
+**One operation per parent at a time** (`group_busy`) — **except a Stop, which always wins.** A Stop issued
+while a Start is still opening children is ACCEPTED, not refused: it cancels every child whose start has not
+finished (`force`), stops the rest, and **re-reads the group while it sweeps** so a child that only reaches
+its `starting` checkpoint a moment later is caught too. Any start asked for in that window is refused by name
+(`group_stopping`), so nothing comes up behind the operator's "not now". The panel implements the same rule on
+its side (a Stop supersedes an in-flight Start), because a browser that outlives the click is exactly what an
+operator reads as "the stop did nothing".
+
 ### What the panel refuses to pretend
 
 - It never changes a proxy on a live context, and it says so instead of showing a success.
@@ -515,6 +578,24 @@ asserts what an operator sees: the browser badge and summary, the headed/headles
 the exact body the create dialog posts, the `PATCH` a proxy change sends, the restart advice, and the
 deletion copy that names the Chrome profile. `test/unit/session-browser-options.test.js` pins the same
 contract at the API level, including the default visibility (HEADED) and the profile directory's removal.
+
+`test/unit/organizer-actions.test.js` pins the Organizer contract of §5 (`lan: 'organizer'`) without Chrome:
+the class and its two methods, the five standard fields and every refusal around them, the trusted `from`, the
+main session resolved from the child's own `groupId` (never from the event), duplicates and stale arrivals,
+`cross_group_routing` against a second main session, and the exact envelope a decision delivers — five fields
+in `data`, routing metadata in `context`.
+
+`test/unit/browser-relay.test.js` pins the egress relay of §5: `set()` is the rotation — the next connection
+leaves through the new upstream, and **the tunnels opened on the old one are drained**, because a browser pools
+its connections and would otherwise keep leaving through the address it was just refused on (a connection
+opened after the swap is untouched, and the drain reports itself as finished).
+`test/unit/proxy-rotation.test.js` pins both halves of the rotation's answer: a running session rotates
+**live** — nothing scheduled, no launch — and a running browser whose egress cannot be moved is answered
+`restart: 'scheduled'` / `resume: 'document_start'` with exactly one relaunch scheduled **after** the answer,
+the lock held until it is done, and the same session (same id, same persistent profile) coming back.
+`test/unit/session-groups.test.js` pins the parent Stop of §8: it **preempts** a group start that is still
+opening children (never `group_busy`), cancels a child that only reaches `starting` during the sweep, and
+refuses any start asked for in that window (`group_stopping`).
 
 The refusal contract of §6.1 is pinned by three suites, and they fail if the client goes back to reporting
 a block page as a completed run:

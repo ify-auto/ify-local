@@ -977,7 +977,17 @@ export class AutomationSession {
         applied.message ?? 'the proxy could not be applied in Chrome'
       );
     }
-    this.#appliedProxyId = this.#proxyId;
+    /**
+     * WHAT IS IN EFFECT, AND ONLY THAT.
+     *
+     * `live` means the running browser is already out through it; a session with no browser applies the choice
+     * on its next start, which is a real application of the selection. A running browser whose egress could
+     * NOT be moved (`restartRequired`) is the one case that must not be recorded: the browser is still on the
+     * old address, and a snapshot that claimed otherwise would show an egress the site never sees.
+     */
+    const live = applied.live === true;
+    const pending = applied.restartRequired === true;
+    if (!pending) this.#appliedProxyId = this.#proxyId;
     // THE SESSION'S SNAPSHOT IS UPDATED WITHOUT MOVING ITS STATE: the egress changed, the lifecycle did not.
     this.#touch();
     return {
@@ -985,8 +995,8 @@ export class AutomationSession {
       applied: this.#appliedProxyId,
       scope: applied.scope ?? 'session-relay',
       /** True when the running browser is ALREADY out through it — no restart needed. */
-      live: applied.live === true,
-      restartRequired: applied.restartRequired === true,
+      live,
+      restartRequired: pending,
       relayPort: applied.relayPort ?? null
     };
   }
@@ -1170,6 +1180,48 @@ export class AutomationSession {
     } finally {
       this.#triggering.delete(key);
     }
+  }
+
+  /**
+   * DELIVERS ONE SERVER-BUILT `actions` ENVELOPE INTO THIS SESSION'S DOCUMENT.
+   *
+   * THIS IS THE DIRECTION THE DOCUMENT DOES NOT START. The main session decided something and the local
+   * server routes it, so the only things checked here are that this session is open (the handler lives in the
+   * page) and that its runtime still holds the page. The envelope is built by the caller — the runtime adds
+   * the document's own `sessionId`, `pageId` and `executionId`, because those are facts about this page and
+   * never something a caller may claim.
+   *
+   * WHAT IT DOES NOT DO: it does not decide WHO may be told (the session manager owns the main-session
+   * relationship), and it does not pass the payload's answer back to anyone — only whether a handler ran and
+   * how many answered, so one child never receives another child's data. `deliverAction` is the counterpart
+   * of `triggerAction`: same channel, same hook, different caller.
+   *
+   * @param {object} envelope - `{ lan, action, data, context? }`
+   * @returns {Promise<object>} `{ ok, sessionId, delivered, handled, responses, actionId }` or a named refusal
+   */
+  async deliverAction(envelope = {}) {
+    if (this.isOpen !== true) {
+      return refusal('session_not_open', 'the session is not running, so its payload cannot be delivered to', {
+        sessionId: this.id
+      });
+    }
+
+    const delivered = await this.#runtime.deliverAction(envelope);
+    if (delivered?.ok !== true) {
+      return refusal(delivered?.error ?? 'action_undelivered', delivered?.message ?? 'the payload did not receive the delivery', {
+        sessionId: this.id
+      });
+    }
+
+    const results = Array.isArray(delivered.results) ? delivered.results : [];
+    return {
+      ok: true,
+      sessionId: this.id,
+      delivered: true,
+      handled: delivered.handled === true,
+      responses: results.length,
+      actionId: delivered.actionId ?? null
+    };
   }
 
   // ---- snapshots -----------------------------------------------------------

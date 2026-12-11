@@ -39,6 +39,8 @@ export const SUITES = Object.freeze([
   { name: 'unit/browser-relay', file: 'unit/browser-relay.test.js', group: 'unit' },
   // THE PAYLOAD'S OWN BUTTONS: `actions / ui / render` and `actions / ui / trigger`.
   { name: 'unit/session-actions', file: 'unit/session-actions.test.js', group: 'unit' },
+  // THE ORGANIZER: one main session routes its children (`actions / organizer / report | decision`).
+  { name: 'unit/organizer-actions', file: 'unit/organizer-actions.test.js', group: 'unit' },
   // THE PASTED PROXY LIST: the accepted line, the refusals, and a replacement that never merges.
   { name: 'unit/proxy-paste', file: 'unit/proxy-paste.test.js', group: 'unit' },
   { name: 'unit/browser-injection', file: 'unit/browser-injection.test.js', group: 'unit' },

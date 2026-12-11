@@ -59,6 +59,26 @@ export const ROTATION_IDLE_MS = 20000;
 const ROTATION_POLL_MS = 25;
 
 /**
+ * HOW MANY TIMES A GROUP STOP READS THE GROUP AGAIN.
+ *
+ * A start reaches its "starting" checkpoint a tick after it was issued, so a sweep that used one snapshot could
+ * miss a child whose browser came up behind the operator's Stop. Three passes with a short pause between them
+ * cover that window; nothing loops on a state, because a group that keeps producing new starts would be a bug
+ * of its own (and `start()` refuses while `#groupStops` holds the group).
+ */
+const STOP_PASSES = 3;
+
+/** The pause between two stop passes — long enough for a start in flight to reach a checkpoint. */
+const STOP_SETTLE_MS = 120;
+
+/** The pause between two stop passes, unref'd so a process waiting only for it can exit. */
+const settleStop = () =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, STOP_SETTLE_MS);
+    timer?.unref?.();
+  });
+
+/**
  * WHAT A CREATION DOES WHEN THE CALLER SAYS NOTHING.
  *
  * A batch is meant to be a set of independent, unattended browsers: each one runs through its own egress, in the
@@ -68,6 +88,20 @@ const ROTATION_POLL_MS = 25;
  */
 export const DEFAULT_INCLUDE_PROXY = true;
 export const DEFAULT_MODE = 'headless';
+
+/**
+ * THE ORGANIZER'S LEDGER, PER MAIN SESSION — a routing table, not a journal.
+ *
+ * The statuses that END a step: a later `running` report for a step already terminal is a STALE arrival, and
+ * it never resurrects the step (see `docs/organizer-contract.md` §6). The bounds are what keeps a routing
+ * table from becoming memory: the newest events, ids and step states are kept, and the whole ledger goes when
+ * the main session's row does. Nothing is persisted — a report is about a live document, and the run's own
+ * record is the session's progress.
+ */
+const ORGANIZER_TERMINAL = Object.freeze(['success', 'fail', 'skip', 'stopped']);
+const ORGANIZER_LEDGER_LIMIT = 200;
+const ORGANIZER_SEEN_LIMIT = 500;
+const ORGANIZER_STEP_LIMIT = 200;
 
 /**
  * THERE IS NO APPLICATION-LEVEL MAXIMUM FOR A BATCH.
@@ -134,6 +168,22 @@ export class SessionManager {
   #creating = false;
   /** groupId -> the group-wide operation in flight (`start` | `stop` | `rotate`). */
   #groupOps = new Map();
+  /**
+   * groupId -> a STOP the operator has requested that is still running.
+   *
+   * A stop OUTRANKS a start, so it is not queued behind one and not refused because one is in flight; it is
+   * recorded here instead, which is what keeps a start from slipping into the window a stop is sweeping (a
+   * child whose start had not reached its first checkpoint answers `group_stopping` rather than opening a
+   * browser the operator has already said no to).
+   */
+  #groupStops = new Set();
+  /**
+   * mainSessionId -> the Organizer ledger of that main session (`{ position, events, seen, steps }`).
+   *
+   * THE MAIN SESSION OWNS ITS CHILDREN'S ORGANIZER EVENTS, so this map is keyed by the MAIN SESSION and never
+   * by a child: one ledger per parent, dropped when the parent's row goes. See `#organizerLedger`.
+   */
+  #organizers = new Map();
   /**
    * sessionId -> the rotation that session has in flight (its proxy, the one it replaced, when).
    *
@@ -695,6 +745,8 @@ export class SessionManager {
       }
     }
     if (groupId) store.removeGroup(groupId);
+    // ...and the Organizer ledger of a main session that never came to be goes with it.
+    if (groupId) this.#releaseOrganizer(groupId);
     // Release whatever of the batch no child ever claimed (a child's own proxy went with its removal).
     const leftovers = reserved.filter((id) => !takenProxyIds.includes(id));
     if (leftovers.length > 0) this.#proxy.releaseBatch?.(leftovers, profileId);
@@ -833,6 +885,19 @@ export class SessionManager {
   async start(id, { url = null } = {}) {
     let session = this.get(id);
     const known = session?.groupId ?? store.get(id)?.groupId ?? null;
+    /**
+     * NOTHING IS STARTED INSIDE A GROUP THAT IS BEING STOPPED.
+     *
+     * A parent's Stop cancels the children it can see; a child whose start had not reached its first checkpoint
+     * is not one of them yet, and letting it through would open a browser seconds after the operator said no —
+     * the exact race that made a group look unstoppable. It is refused by name instead, so the answer says why.
+     */
+    if (known && this.#groupStops.has(known)) {
+      return refusal('group_stopping', 'this group is being stopped, so nothing may be started in it', {
+        sessionId: String(id),
+        groupId: known
+      });
+    }
     if (known) {
       const winner = store.groupWinner(known);
       if (winner && winner.sessionId !== String(id)) {
@@ -903,22 +968,27 @@ export class SessionManager {
    *      The proxies another SESSION of this profile currently holds are skipped as well, because two
    *      browsers on one address is what a per-address limit punishes;
    *   2. the session SELECTS it, which reserves it for the session's profile and records it as spent;
-   *   3. the session APPLIES it — and a browser that is running applies it FOR REAL, immediately: every
-   *      launch is pointed at the session's own egress relay (`browser/relay.js`), so the apply is a swap of
-   *      the relay's upstream. NOTHING IS STOPPED, RESTARTED OR RELAUNCHED: the document that asked keeps
-   *      running, and a HEADFUL WINDOW STAYS OPEN exactly like a headless process stays up. The answer is
-   *      `restart: 'live'`, `resume: 'none'`;
+   *   3. the session APPLIES it — and a browser that is running applies it FOR REAL: every launch is pointed at
+   *      the session's own egress relay (`browser/relay.js`), so the apply is a swap of the relay's upstream,
+   *      and the tunnels opened on the OLD one are drained. That drain is not a detail: a browser POOLS its
+   *      connections, so a swap that left them open would have the asking document leave through the egress it
+   *      was just refused on until Chrome felt like closing that socket. NOTHING IS STOPPED, RESTARTED OR
+   *      RELAUNCHED: the document that asked keeps running, and a HEADFUL WINDOW STAYS OPEN exactly like a
+   *      headless process stays up. The answer is `restart: 'live'`, `resume: 'none'`;
    *   4. a session that is NOT running is rotated without being started: the new proxy is the session's from
    *      that moment and the operator's next start dials it (`appliesTo: 'next_start'`);
-   *   5. only if a running browser could not have its egress moved (a context from an older wiring, a relay
-   *      that is gone) does the old contract still apply: the answer is returned FIRST and the stop→start is
-   *      scheduled after it. That ordering was the whole point of the old path — the caller is usually the
-   *      document the restart destroys — and it is preserved for the fallback, never used for the normal one.
+   *   5. A RUNNING BROWSER WHOSE EGRESS COULD NOT BE MOVED (a context from an older wiring, a relay that is
+   *      gone) is STOPPED AND STARTED AGAIN ON THE SAME PERSISTENT PROFILE. Playwright cannot give a running
+   *      context another proxy, so the only way to make the rotation real is the one the operator asked for —
+   *      the same directory (so cookies, storage and the reservation survive) with the new proxy as a launch
+   *      option. The answer is returned FIRST, because the caller is usually the document this relaunch
+   *      destroys, and it says `restart: 'scheduled'`, `resume: 'document_start'`.
    *
-   * NO PROXY LEFT MEANS NO SESSION. When the pool is spent (`proxy_exhausted`) or empty
-   * (`proxy_unavailable`) the ask is REFUSED and the session is stopped, in that order: a session left
-   * running on an egress the portal has already refused cannot do the one thing it exists for. The refusal
-   * carries `restart: 'stopping'`, so a caller can tell it from a refusal that changed nothing.
+   * NO PROXY LEFT MEANS NO SESSION — but the ROTATION does not stop it. When the pool is spent
+   * (`proxy_exhausted`, or `no_available_proxy` for a child of a parent) or empty (`proxy_unavailable`) the ask
+   * is REFUSED with `restart: 'none'`, `stopping: false` and the session KEEPS RUNNING on its current egress:
+   * an egress that was refused is not a reason to close a browser, and only the operator (or the payload's own
+   * choice) ends a run.
    *
    * ONE ROTATION PER SESSION AT A TIME: a second request in that window is refused with
    * `rotation_in_progress` instead of queueing a second move the first one would collide with.
@@ -970,6 +1040,191 @@ export class SessionManager {
     const session = this.get(id);
     if (!session) return refusal('unknown_session', 'that session does not exist');
     return session.triggerAction({ id: actionId, requestedBy });
+  }
+
+  // ---- the organizer: one main session routes its children ------------------
+
+  /**
+   * ONE ORGANIZER REPORT, RECORDED UNDER THE CHILD'S OWNING MAIN SESSION.
+   *
+   * THE CHILD IS RESOLVED FROM THIS SERVER'S OWN RECORDS: the caller passes the session the bridge belongs to,
+   * and the main session is that session's `groupId` — a row this registry already keeps. A session that
+   * stands alone cannot report (`not_a_child_session`): it has no main session to route anything through, and
+   * inventing one would be inventing a relationship the operator never created.
+   *
+   * WHAT IT RECORDS: the event, in arrival order, with the duplicate and staleness rules of the contract
+   * (§6). WHAT IT NEVER DOES: it does not forward, broadcast or decide. A report is a statement, and the
+   * server is not the policy — a member of the main session is (see `organizerDecision`).
+   *
+   * @param {string} sessionId - the trusted emitting session (the bridge's own binding)
+   * @param {{event: object, executionId?: string|null}} input - the validated standard event
+   * @returns {object} the main session's own record of the event, or a named refusal
+   */
+  organizerReport(sessionId, { event = null, executionId = null } = {}) {
+    const scope = this.#organizerScope(sessionId);
+    if (scope.ok !== true) return scope;
+    if (!event || typeof event !== 'object' || Array.isArray(event)) {
+      return refusal('invalid_event_data', 'an organizer report needs the event it is reporting');
+    }
+
+    const ledger = this.#organizerLedger(scope.mainSessionId);
+    const recorded = this.#record(ledger, event, { kind: 'report' });
+
+    this.#log.info('session', {
+      step: recorded.duplicate ? 'organizer-duplicate' : 'organizer-report',
+      sessionId: scope.child.id,
+      mainSessionId: scope.mainSessionId,
+      eventId: event.id,
+      stepName: event.step,
+      status: event.status,
+      target: event.target,
+      stale: recorded.stale,
+      position: recorded.position,
+      executionId: executionId ?? null
+    });
+
+    return {
+      ok: true,
+      mainSessionId: scope.mainSessionId,
+      childId: scope.child.id,
+      event: { ...event },
+      accepted: recorded.accepted,
+      duplicate: recorded.duplicate,
+      stale: recorded.stale,
+      position: recorded.position,
+      step: recorded.step,
+      previous: recorded.previous,
+      children: this.#organizerRoster(scope.mainSessionId),
+      at: this.#iso()
+    };
+  }
+
+  /**
+   * ONE DECISION, ROUTED FROM A MEMBER OF THE MAIN SESSION TO ONE OF ITS CHILDREN.
+   *
+   * BOTH ENDS ARE CHECKED AGAINST THE SAME MAIN SESSION, from this server's own records: the caller must be a
+   * child of it, and the recipient must be a child of the SAME one (`cross_group_routing` otherwise — a
+   * session of another main session, or a standalone session, is never reachable). A child therefore cannot
+   * reach another child directly: it asks the server, the server resolves the relationship, and what leaves
+   * the process is an envelope addressed to the recipient's own document.
+   *
+   * THE DELIVERY IS THE SESSION'S OWN (`deliverAction` → the runtime's delivery hook), recorded in the ledger
+   * as a decision. A delivery that failed is NOT recorded, so the same id may be retried; a delivered one is
+   * idempotent, so the same id is never delivered twice.
+   *
+   * @param {string} sessionId - the trusted emitting session (the initiator)
+   * @param {{to: string, event: object, correlates?: string|null, requestedBy?: string}} input
+   * @returns {Promise<object>} the delivery's outcome, or a named refusal
+   */
+  async organizerDecision(sessionId, { to, event = null, correlates = null, requestedBy = 'payload' } = {}) {
+    const scope = this.#organizerScope(sessionId);
+    if (scope.ok !== true) return scope;
+
+    if (!event || typeof event !== 'object' || Array.isArray(event)) {
+      return refusal('invalid_event_data', 'an organizer decision needs the event it carries');
+    }
+
+    const recipient = typeof to === 'string' ? to.trim() : '';
+    if (!recipient) return refusal('recipient_required', 'an organizer decision needs the child it is for');
+    if (recipient === scope.child.id) {
+      // NOT ROUTING, and not a delivery: a session that wants to change its own course already has the event
+      // in its hand. Going through the server would make one document its own authority — the thing the main
+      // session's routing exists to prevent.
+      return refusal('self_routing', 'a member of a main session cannot route a decision to itself', {
+        sessionId: scope.child.id
+      });
+    }
+
+    const roster = this.#organizerRoster(scope.mainSessionId);
+    if (roster.some((child) => child.id === recipient) !== true) {
+      // IT IS NOT THIS MAIN SESSION'S CHILD. A session that exists SOMEWHERE is a cross-group attempt and is
+      // named as one; an id that names nothing at all is simply unknown.
+      const known = this.get(recipient) ?? store.get(recipient);
+      return known
+        ? refusal('cross_group_routing', 'that session belongs to another main session, so it is not this one’s to address', {
+            sessionId: recipient,
+            mainSessionId: scope.mainSessionId
+          })
+        : refusal('unknown_recipient', 'this client holds no session with that id', { sessionId: recipient });
+    }
+
+    const target = this.get(recipient);
+    if (!target || target.isOpen !== true) {
+      return refusal('session_not_open', 'the recipient is not running, so its payload cannot be reached', {
+        sessionId: recipient,
+        mainSessionId: scope.mainSessionId
+      });
+    }
+
+    const ledger = this.#organizerLedger(scope.mainSessionId);
+    const recorded = this.#record(ledger, event, { kind: 'decision' });
+    if (recorded.duplicate) {
+      return {
+        ok: true,
+        mainSessionId: scope.mainSessionId,
+        childId: recipient,
+        routedBy: scope.child.id,
+        delivered: false,
+        handled: false,
+        responses: 0,
+        duplicate: true,
+        position: recorded.position,
+        event: { ...event },
+        correlates: correlates ?? null,
+        at: this.#iso()
+      };
+    }
+
+    const delivered = await target.deliverAction({
+      lan: 'organizer',
+      action: 'decision',
+      data: { ...event },
+      context: {
+        mainSessionId: scope.mainSessionId,
+        routedBy: scope.child.id,
+        requestedBy,
+        correlates: correlates ?? null,
+        at: this.#iso()
+      }
+    });
+
+    if (delivered?.ok !== true) {
+      // NOT DELIVERED, NOT REMEMBERED: an id that never reached a document must stay usable, or a receiver
+      // that raced a stop could never be retried.
+      this.#forget(ledger, event);
+      return refusal(delivered?.error ?? 'action_undelivered', delivered?.message ?? 'the decision did not reach the child', {
+        sessionId: recipient,
+        mainSessionId: scope.mainSessionId
+      });
+    }
+
+    this.#log.info('session', {
+      step: 'organizer-decision',
+      sessionId: scope.child.id,
+      mainSessionId: scope.mainSessionId,
+      childId: recipient,
+      eventId: event.id,
+      stepName: event.step,
+      status: event.status,
+      target: event.target,
+      position: recorded.position,
+      handled: delivered.handled === true
+    });
+
+    return {
+      ok: true,
+      mainSessionId: scope.mainSessionId,
+      childId: recipient,
+      routedBy: scope.child.id,
+      delivered: true,
+      handled: delivered.handled === true,
+      responses: delivered.responses ?? 0,
+      duplicate: false,
+      position: recorded.position,
+      event: { ...event },
+      correlates: correlates ?? null,
+      at: this.#iso()
+    };
   }
 
   /** The ONE rotation path, shared by the payload's call and an operator's request. */
@@ -1167,19 +1422,39 @@ export class SessionManager {
         };
       }
 
-      // A RUNNING BROWSER WHOSE EGRESS COULD NOT BE MOVED LIVE. The choice is RECORDED and applied on the
-      // next launch; the session is NOT restarted — a rotation never closes the profile or stops the session.
-      // The card shows the new proxy with a "restart to apply" note while `appliedProxyId` stays the old one,
-      // so nothing claims an egress that is not in effect.
-      this.#log.info('session', { step: 'proxy-rotated', sessionId: key, proxyId: next.id, previous, restart: 'pending' });
+      // A RUNNING BROWSER WHOSE EGRESS COULD NOT BE MOVED LIVE — Playwright cannot hand a running context a new
+      // proxy, and this browser was not launched at a relay this client can move, so nothing about `upstream`
+      // would reach the wire. The rotation then takes the only path that is still honest, and the one the
+      // operator asked for: the browser is STOPPED AND STARTED AGAIN ON THE SAME PERSISTENT PROFILE — same
+      // directory, so cookies, storage and the proxy reservation survive — and the new proxy travels as a launch
+      // option, so the very FIRST request leaves through it.
+      //
+      // THE ANSWER GOES FIRST, because the caller is usually the document this relaunch destroys;
+      // `resume: 'document_start'` is the contract that tells a payload to run again once the browser is back.
+      // The lock stays held (`deferred`) until the relaunch is over, so a second rotation in that window is
+      // refused instead of colliding with it.
+      this.#log.info('session', {
+        step: 'proxy-rotated',
+        sessionId: key,
+        proxyId: next.id,
+        previous,
+        restart: 'scheduled',
+        reason: 'the egress could not be moved live'
+      });
+      deferred = true;
+      // THE GRACE IS THE POINT: the payload's answer travels back over the connection of a document this
+      // relaunch is about to destroy, so the browser is not touched until the answer has had its quarter second.
+      this.#schedule(() => this.#restartRotated(session, rotation), this.#rotationGraceMs);
       return {
         ok: true,
         sessionId: key,
         proxyId: next.id,
         previous,
         applied: applied.scope ?? 'session-profile',
-        appliesTo: 'next_start',
-        restart: 'pending',
+        appliesTo: 'current',
+        restart: 'scheduled',
+        resume: 'document_start',
+        restartRequired: true,
         state: session.state,
         requestedBy
       };
@@ -1194,10 +1469,16 @@ export class SessionManager {
    * THE STOP→START a rotation needs WHEN THE EGRESS COULD NOT BE MOVED LIVE — the fallback path.
    *
    * A rotation normally never reaches this: the browser is pointed at its own relay, so applying a new
-   * upstream is enough (`restart: 'live'`). This runs only for a context whose egress cannot be moved (an
-   * older wiring, a relay that is gone), and then the old ordering is preserved exactly: the caller was
-   * answered first, the stop→start runs after it, and it waits for the session to settle (`#untilIdle`)
-   * before it replaces the browser — which is what makes a new proxy real for a launch that names one.
+   * upstream is enough (`restart: 'live'`), and the tunnels made on the old one are drained so the next
+   * request really leaves through the new egress. This runs only for a context whose egress cannot be moved
+   * (Playwright gives a running context no new proxy; an older wiring, a relay that is gone), and then it is
+   * a REAL relaunch: `session.restart()` stops the browser and starts it again **on the same persistent
+   * profile** — the same directory, so cookies, storage, extension state and the proxy reservation survive —
+   * with the new proxy applied as a launch option, so the very first request leaves through it.
+   *
+   * The ordering is the whole point: the caller was answered FIRST (the rotation's grace has already passed),
+   * and it waits for the session to settle (`#untilIdle`) before it replaces the browser. The lock the answer
+   * deferred is released here, when the relaunch is over.
    *
    * A session that was stopped while the rotation was pending is NOT started again: a rotation changed an
    * egress, it did not schedule a run. The new proxy is already the session's, and the operator's next
@@ -1248,56 +1529,11 @@ export class SessionManager {
   }
 
   /**
-   * THE STOP a spent rotation needs, run AFTER the caller was answered.
-   *
-   * There is no egress left for this session, and a document cannot shed the one it has — so the session is
-   * STOPPED, not restarted, and not silently left running on an egress the portal has already refused. It is
-   * the same ordering the restart uses (`#untilIdle` first, the answer before the stop), because the caller
-   * is the document this stop destroys.
-   *
-   * A session that was stopped by the operator in the meantime needs nothing: it is already where this
-   * would have put it.
-   */
-  async #stopForProxy(session, rotation) {
-    const key = session.id;
-    let outcome = { ...rotation, restart: 'skipped', state: session.state };
-    try {
-      if ((await this.#untilIdle(session)) !== true) {
-        this.#log.warn('session', { step: 'rotation-stop-skipped', sessionId: key, reason: 'the session never settled' });
-      } else if (!session.isOpen) {
-        this.#log.info('session', { step: 'rotation-stop-skipped', sessionId: key, reason: 'the session is no longer open' });
-      } else {
-        const stopped = await session.stop({ reason: 'proxy_exhausted' });
-        outcome = { ...rotation, restart: stopped.ok === true ? 'stopped' : 'failed', state: session.state };
-        this.#log.info('session', {
-          step: stopped.ok === true ? 'proxy-stopped' : 'proxy-stop-failed',
-          sessionId: key,
-          used: session.consumedProxyIds.length
-        });
-      }
-    } catch (error) {
-      outcome = { ...rotation, restart: 'failed', state: session.state };
-      this.#log.problem('session', {
-        step: 'proxy-stop-crashed',
-        sessionId: key,
-        message: String(error?.message ?? error).slice(0, 200)
-      });
-    } finally {
-      this.#rotations.delete(key);
-    }
-
-    // THE SECOND ANNOUNCEMENT, exactly as a restart has one: a card that showed "rotating" learns from the
-    // server's own word that the session is stopped.
-    this.#emit(OBSERVED.proxy, session, outcome);
-    return outcome;
-  }
-
-  /**
    * Whether the session has no transition in flight, waiting at most the configured budget.
    *
    * A rotation asked for at `document_start` is asked for WHILE the start is in flight, and the start only
    * finishes once the document's own scripts have. This is what lets the two be correct together: the
-   * payload is answered, its script finishes, the start settles, and only then is the session stopped.
+   * payload is answered, its script finishes, the start settles, and only then is the browser replaced.
    */
   async #untilIdle(session) {
     const deadline = Date.now() + this.#rotationIdleMs;
@@ -1408,6 +1644,129 @@ export class SessionManager {
    * to the group, so the parent card must show it (with the state the row kept) instead of pretending the
    * group shrank. Both are reported in the SAME shape, so a surface has one thing to render.
    */
+  // ---- the organizer's own bookkeeping --------------------------------------
+
+  /**
+   * THE MAIN SESSION ONE CHILD BELONGS TO, resolved from THIS server's own records.
+   *
+   * `groupId` is the whole relationship: it is written when the batch is created (`createFromProfile`), it
+   * survives a restart because it is a row, and nothing an event carries may change it. The three refusals
+   * here are the three ways a child can fail to have a main session: it does not exist, it stands alone, or
+   * its parent row is gone.
+   */
+  #organizerScope(sessionId) {
+    const child = this.get(String(sessionId ?? ''));
+    if (!child) return refusal('unknown_child_session', 'this client holds no live session with that id');
+    if (!child.groupId) {
+      return refusal('not_a_child_session', 'this session belongs to no main session, so it has nothing to route', {
+        sessionId: child.id
+      });
+    }
+    const group = store.getGroup(child.groupId);
+    if (!group) {
+      return refusal('unknown_main_session', 'this session’s main session no longer exists', { sessionId: child.id });
+    }
+    return { ok: true, child, mainSessionId: group.id, group };
+  }
+
+  /**
+   * THE LEDGER OF ONE MAIN SESSION, created on first use.
+   *
+   * `position` counts arrivals; `events` keeps the newest arrivals in order; `seen` is the duplicate key
+   * (`from|id`) with the position it was accepted at; `steps` is the newest observed state per (`from|step`).
+   * All three are bounded, because a main session may run for days while this table is a routing aid and not
+   * a record of the run.
+   */
+  #organizerLedger(mainSessionId) {
+    const key = String(mainSessionId ?? '');
+    let ledger = this.#organizers.get(key);
+    if (!ledger) {
+      ledger = { position: 0, events: [], seen: new Map(), steps: new Map() };
+      this.#organizers.set(key, ledger);
+    }
+    return ledger;
+  }
+
+  /** The children of one main session, as a reporter may address them — ids, labels and states, nothing secret. */
+  #organizerRoster(mainSessionId) {
+    return this.#childrenOf(mainSessionId).map((child) => ({
+      id: child.id,
+      label: child.label ?? '',
+      state: child.state ?? null
+    }));
+  }
+
+  /**
+   * RECORDS ONE ORGANIZER EVENT in one main session's ledger, and reports what that meant.
+   *
+   * THE THREE RULES, in the order they are applied (contract §6):
+   *   1. a repeated `from|id` is a DUPLICATE — the first occurrence stands, and nothing is written;
+   *   2. an accepted event takes the next POSITION, so arrival order is a fact this table holds;
+   *   3. a TERMINAL step state is not cleared by a later `running` report: the event is recorded and reported
+   *      as STALE instead of moving the step backwards. The rule is for REPORTS only — a decision is an
+   *      instruction, and a `running` decision after a terminal one is a legitimate "try again".
+   */
+  #record(ledger, event, { kind }) {
+    const key = `${event.from}|${event.id}`;
+    const known = ledger.seen.get(key);
+    if (known) {
+      return { accepted: false, duplicate: true, position: known.position ?? null, stale: false, previous: null, step: null };
+    }
+
+    const position = ledger.position + 1;
+    ledger.position = position;
+    ledger.events.push({
+      kind,
+      position,
+      id: event.id,
+      from: event.from,
+      step: event.step,
+      status: event.status,
+      target: event.target,
+      at: this.#iso()
+    });
+    if (ledger.events.length > ORGANIZER_LEDGER_LIMIT) ledger.events.shift();
+    ledger.seen.set(key, { position, at: this.#iso() });
+    if (ledger.seen.size > ORGANIZER_SEEN_LIMIT) ledger.seen.delete(ledger.seen.keys().next().value);
+
+    if (kind !== 'report') {
+      return { accepted: true, duplicate: false, position, stale: false, previous: null, step: null };
+    }
+
+    const stepKey = `${event.from}|${event.step}`;
+    const previous = ledger.steps.get(stepKey) ?? null;
+    if (previous && ORGANIZER_TERMINAL.includes(previous.status) && event.status === 'running') {
+      return { accepted: true, duplicate: false, position, stale: true, previous, step: previous };
+    }
+
+    const step = { status: event.status, target: event.target, position, at: this.#iso() };
+    ledger.steps.set(stepKey, step);
+    if (ledger.steps.size > ORGANIZER_STEP_LIMIT) ledger.steps.delete(ledger.steps.keys().next().value);
+    return { accepted: true, duplicate: false, position, stale: false, previous, step };
+  }
+
+  /**
+   * TAKES BACK ONE EVENT — used for a decision whose delivery failed.
+   *
+   * A decision that never reached a document must leave no trace: the id has to stay usable, or a receiver
+   * that raced a stop could never be told anything. The POSITION is deliberately NOT rolled back — a gap in
+   * the arrival counter is the record of a delivery that did not happen, which is a fact worth keeping.
+   */
+  #forget(ledger, event) {
+    const key = `${event.from}|${event.id}`;
+    if (ledger.seen.has(key) !== true) return false;
+    ledger.seen.delete(key);
+    const at = ledger.events.findIndex((entry) => entry.kind === 'decision' && `${entry.from}|${entry.id}` === key);
+    if (at >= 0) ledger.events.splice(at, 1);
+    return true;
+  }
+
+  /** THE LEDGER GOES WITH THE PARENT: its events belong to a main session that no longer exists. */
+  #releaseOrganizer(groupId) {
+    const key = String(groupId ?? '');
+    return key ? this.#organizers.delete(key) : false;
+  }
+
   #childrenOf(groupId) {
     const key = String(groupId ?? '');
     if (!key) return [];
@@ -1523,6 +1882,9 @@ export class SessionManager {
     if (!key) return false;
     if (store.childrenOf(key).length > 0) return false;
     store.removeGroup(key);
+    // THE LEDGER GOES WITH THE PARENT: a main session whose last child is gone has no children left to route
+    // for, and its arrival counter is meaningless for whatever group comes next.
+    this.#releaseOrganizer(key);
     this.#emit(OBSERVED.group, null, { groupId: key, group: null, removed: true });
     return true;
   }
@@ -1599,10 +1961,28 @@ export class SessionManager {
    * A parent's "start all" is several starts, and an "open" replaces a browser process: a second request must not
    * interleave itself into the first one's children (`session.start()` would refuse some of them as busy, and one
    * profile directory must never be given two browsers). One operation per parent at a time, refused by name.
+   *
+   * A STOP IS THE EXCEPTION, AND IT IS THE POINT OF THE EXCEPTION. "Stop" is the operator saying "not now" — a
+   * start that is still opening five browsers is exactly what it must interrupt, so a stop PREEMPTS a start
+   * instead of being refused while the start outlives it. It is recorded in `#groupStops` so nothing new can be
+   * started in that window, and only a stop that is already running refuses a second one.
    */
   #lockGroup(groupId, operation) {
     const key = String(groupId ?? '');
     const inFlight = this.#groupOps.get(key);
+
+    if (operation === 'stop') {
+      if (this.#groupStops.has(key)) {
+        return refusal('group_busy', 'a stop is already running for this group', { groupId: key });
+      }
+      this.#groupStops.add(key);
+      // A START MAY ALREADY OWN the entry, and the stop runs anyway — that is the preemption. When nothing holds
+      // it, the stop takes it, so a delete/open cannot interleave itself into the sweep. The entry is released by
+      // whoever wrote it: the start's own `finally`, or the stop's.
+      if (!inFlight) this.#groupOps.set(key, 'stop');
+      return null;
+    }
+
     if (inFlight) return refusal('group_busy', `a ${inFlight} is already running for this group`, { groupId: key });
     this.#groupOps.set(key, operation);
     return null;
@@ -1798,12 +2178,17 @@ export class SessionManager {
 
 
   /**
-   * STOPS EVERY RUNNING CHILD of one parent — ALL OF THEM AT ONCE.
+   * STOPS EVERY RUNNING CHILD of one parent — ALL OF THEM AT ONCE, WHATEVER THEY ARE DOING.
    *
    * Same shape as the start: the stops are issued together and settled together, each child's outcome is
    * reported, and one failure cannot keep the others running. A stop keeps everything (record, Chrome profile,
    * proxy reservation), and a child this process never loaded has nothing to close — it is reported as skipped
    * rather than counted as stopped.
+   *
+   * A STOP IS NEVER REFUSED BECAUSE THE GROUP IS BUSY: it preempts a start that is still opening children (see
+   * `#lockGroup`). And it runs in PASSES, because a start can reach its "starting" checkpoint a tick after the
+   * operator pressed Stop — the group is read again after each pass, so a child that slipped in is cancelled too.
+   * The operator's action always wins: nothing is left coming up behind it.
    */
   async stopGroup(groupId, { wait = true } = {}) {
     const key = String(groupId ?? '');
@@ -1829,45 +2214,74 @@ export class SessionManager {
 
   /** The work of one `stopGroup`. */
   async #runStopGroup(key, group) {
+    /**
+     * WHAT IS REPORTED PER CHILD, keyed by id: a later pass REPLACES an earlier row, because what counts is where
+     * the child ENDED — not how many times a start had to be cancelled.
+     */
+    const reported = new Map();
+    const skipped = new Map();
     const results = [];
+    let firstPass = true;
     try {
-      /**
-       * A CHILD WHOSE START IS STILL IN FLIGHT IS STOPPED TOO.
-       *
-       * A parent's Stop is the operator saying "not now", and a browser that is still coming up is exactly
-       * what that means. Those children are CANCELLED (`force`) rather than waited for, so the answer does not
-       * depend on how long a launch takes.
-       */
-      const starting = (child) => child?.transition === 'starting' && child?.state !== store.SESSION_STATES.open;
-      const running = group.children.filter(
-        (child) => child.state === store.SESSION_STATES.open || starting(child)
-      );
-      const skipped = group.children
-        .filter((child) => child.state !== store.SESSION_STATES.open && !starting(child))
-        .map((child) => ({ sessionId: child.id, ok: true, skipped: true, reason: 'not_running' }));
+      for (let pass = 0; pass < STOP_PASSES; pass += 1) {
+        // THE GROUP IS READ AGAIN ON EVERY PASS: `children` is a reading of the sessions, and a child whose start
+        // had not been issued when the operator pressed Stop is not in the first snapshot at all.
+        const snapshot = pass === 0 ? group : this.groupStatus(key);
+        if (!snapshot) break;
+        const children = snapshot.children ?? [];
 
-      const settled = await Promise.allSettled(
-        running.map((child) => this.stop(child.id, { reason: 'stopped', force: true }))
-      );
-      running.forEach((child, index) => {
-        const answer = settled[index];
-        if (answer.status === 'fulfilled') {
-          results.push({
-            sessionId: child.id,
-            ok: answer.value?.ok === true,
-            error: answer.value?.error ?? null,
-            message: answer.value?.message ?? null
-          });
-        } else {
-          results.push({
-            sessionId: child.id,
-            ok: false,
-            error: 'session_stop_failed',
-            message: String(answer.reason?.message ?? answer.reason).slice(0, 200)
-          });
+        /**
+         * A CHILD WHOSE START IS STILL IN FLIGHT IS STOPPED TOO.
+         *
+         * A parent's Stop is the operator saying "not now", and a browser that is still coming up is exactly
+         * what that means. Those children are CANCELLED (`force`) rather than waited for, so the answer does not
+         * depend on how long a launch takes.
+         */
+        const starting = (child) => child?.transition === 'starting' && child?.state !== store.SESSION_STATES.open;
+        const targets = children.filter(
+          (child) => !reported.has(child.id) && (child.state === store.SESSION_STATES.open || starting(child))
+        );
+
+        if (firstPass) {
+          for (const child of children) {
+            if (child.state === store.SESSION_STATES.open || starting(child)) continue;
+            skipped.set(child.id, { sessionId: child.id, ok: true, skipped: true, reason: 'not_running' });
+          }
+          firstPass = false;
         }
-      });
-      results.push(...skipped);
+        if (targets.length === 0) break;
+
+        const settled = await Promise.allSettled(
+          targets.map((child) => this.stop(child.id, { reason: 'stopped', force: true }))
+        );
+        targets.forEach((child, index) => {
+          const answer = settled[index];
+          // A CHILD THAT LOOKED IDLE AND TURNED OUT TO BE STARTING IS NOT "SKIPPED": its stop replaces that row,
+          // so every child is reported exactly once and the total stays the number of children there are.
+          skipped.delete(child.id);
+          reported.set(
+            child.id,
+            answer.status === 'fulfilled'
+              ? {
+                  sessionId: child.id,
+                  ok: answer.value?.ok === true,
+                  error: answer.value?.error ?? null,
+                  message: answer.value?.message ?? null
+                }
+              : {
+                  sessionId: child.id,
+                  ok: false,
+                  error: 'session_stop_failed',
+                  message: String(answer.reason?.message ?? answer.reason).slice(0, 200)
+                }
+          );
+        });
+
+        // ONE MORE PASS ONLY IF THE GROUP COULD HAVE CHANGED UNDER THIS ONE, and never a busy wait: this is the
+        // window in which a start that had not begun reaches a checkpoint it can be cancelled at.
+        if (pass < STOP_PASSES - 1) await settleStop();
+      }
+      results.push(...reported.values(), ...skipped.values());
     } catch (error) {
       results.push({
         sessionId: null,
@@ -1876,7 +2290,10 @@ export class SessionManager {
         message: String(error?.message ?? error).slice(0, 200)
       });
     } finally {
-      this.#groupOps.delete(key);
+      // THE WINDOW CLOSES HERE, so a start asked for after this stop is a fresh decision by the operator. Only the
+      // entry THIS stop wrote is released — a start that was preempted still owns its own until its loop ends.
+      this.#groupStops.delete(key);
+      if (this.#groupOps.get(key) === 'stop') this.#groupOps.delete(key);
     }
 
     const stopped = results.filter((entry) => entry.ok === true && entry.skipped !== true).length;
@@ -1900,8 +2317,9 @@ export class SessionManager {
    * DELETES A PARENT AND ALL OF ITS CHILDREN — in the only order that cannot leave an orphan.
    *
    *   1. the parent is locked, so no start/stop can interleave;
-   *   2. every RUNNING child is stopped CONCURRENTLY and awaited — a browser that is still up holds its profile
-   *      directory, and a delete that raced it would fail halfway;
+   *   2. every RUNNING child — including one whose start is still in flight — is stopped CONCURRENTLY and
+   *      awaited — a browser that is still up holds its profile directory, and a delete that raced it would fail
+   *      halfway;
    *   3. a child that could NOT be stopped aborts the delete: the parent is kept and the failure reported,
    *      because deleting a parent while a child still runs is exactly the orphan this rule forbids;
    *   4. every child is removed through the EXISTING `remove()` (stop, delete its Chrome profile, release its
@@ -1921,9 +2339,14 @@ export class SessionManager {
     const results = [];
     try {
       // ---- 1/2. STOP WHAT IS RUNNING, ALL AT ONCE, AND WAIT FOR IT.
-      const running = group.children.filter((child) => child.state === store.SESSION_STATES.open);
+      // A child whose start is STILL IN FLIGHT is one of them: a delete that left a browser coming up would be the
+      // orphan this rule forbids, so it is CANCELLED (`force`) exactly as a group Stop cancels it.
+      const starting = (child) => child?.transition === 'starting' && child?.state !== store.SESSION_STATES.open;
+      const running = group.children.filter(
+        (child) => child.state === store.SESSION_STATES.open || starting(child)
+      );
       const stopped = await Promise.allSettled(
-        running.map((child) => this.stop(child.id, { reason: 'group_deleted' }))
+        running.map((child) => this.stop(child.id, { reason: 'group_deleted', force: true }))
       );
       const notStopped = [];
       running.forEach((child, index) => {
@@ -1997,6 +2420,7 @@ export class SessionManager {
       }
 
       store.removeGroup(key);
+      this.#releaseOrganizer(key);
     } finally {
       this.#groupOps.delete(key);
     }

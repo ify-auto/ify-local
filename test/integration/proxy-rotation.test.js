@@ -14,13 +14,16 @@
  *      document, saying `restart: 'live'`, `resume: 'none'`, the proxy it moved to and the one it replaced;
  *   3. the document was STILL ALIVE after the rotation — it reported itself 400 ms later (a stop→start would
  *      have destroyed it), and NO second browser was ever launched;
- *   4. the relay really moved: the browser manager reports the NEW proxy as the upstream of the SAME relay
- *      port the browser was launched at;
+ *   4. the relay really moved — AND THE WIRE AGREES: the browser manager reports the NEW proxy as the upstream
+ *      of the SAME relay port the browser was launched at, and the next request the SAME document makes is
+ *      carried by the NEW forwarding proxy (the site stamps which egress carried it, so this is measured, not
+ *      inferred);
  *   5. the session is still OPEN, on the new proxy, with nothing pending.
  *
- * A tiny forwarding proxy stands on each port, and a real site answers on a third — so the tunnel from the
- * browser, through the relay, is a real one. Exit code 78 means SKIPPED (Playwright is not installed here) —
- * never a pass.
+ * A tiny forwarding proxy stands on each port, and a real site answers on a third — so the request from the
+ * browser, through the relay, is a real one. Chrome does NOT bypass loopback here: measured, a page load at
+ * this site through a dead proxy fails with `ERR_PROXY_CONNECTION_FAILED`, so a load that arrives at the site
+ * has been through the egress. Exit code 78 means SKIPPED (Playwright is not installed here) — never a pass.
  *
  * Run with: node test/integration/proxy-rotation.test.js
  */
@@ -59,7 +62,7 @@ async function playwrightAvailable() {
 }
 
 /** A real HTTP forwarder: what a proxy actually is, on a port this suite owns. */
-function forwardingProxy() {
+function forwardingProxy(label = 'unknown') {
   return createServer((incoming, outgoing) => {
     let target = null;
     try {
@@ -74,7 +77,9 @@ function forwardingProxy() {
         port: target.port || 80,
         path: `${target.pathname}${target.search}`,
         method: incoming.method,
-        headers: incoming.headers
+        // THE STAMP: the site can say which egress carried a request, so "the next request left through the NEW
+        // proxy" is an assertion about the wire rather than about what the relay reports about itself.
+        headers: { ...incoming.headers, 'x-egress': label }
       },
       (answer) => {
         outgoing.writeHead(answer.statusCode ?? 502, answer.headers);
@@ -119,17 +124,25 @@ async function main() {
   const { EventDispatcher, normalizeDeclarations } = await import('../../src/events/dispatcher.js');
   const { ActionsHandler } = await import('../../src/events/handlers/actions-handler.js');
 
-  // THE SITE: a page that stays open long enough to be automated, and nothing else.
+  // THE SITE: a page that stays open long enough to be automated, and a record of WHICH EGRESS carried each
+  // request — the stamp a forwarding proxy adds, echoed back for the suite to read.
+  const carriedBy = [];
   const site = createServer((req, res) => {
     if (String(req.url ?? '').startsWith('/favicon.ico')) return res.writeHead(204).end();
+    const egress = String(req.headers['x-egress'] ?? 'direct');
+    carriedBy.push({ path: String(req.url ?? ''), egress });
+    if (String(req.url ?? '') === '/who') {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end(egress);
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     return res.end('<!doctype html><html><head><title>rotation</title></head><body><h1>ready</h1></body></html>');
   });
   await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${site.address().port}`;
 
-  const egressOne = forwardingProxy();
-  const egressTwo = forwardingProxy();
+  const egressOne = forwardingProxy('one');
+  const egressTwo = forwardingProxy('two');
   await new Promise((resolve) => egressOne.listen(0, '127.0.0.1', resolve));
   await new Promise((resolve) => egressTwo.listen(0, '127.0.0.1', resolve));
 
@@ -298,6 +311,16 @@ async function main() {
     check(Boolean(page), 'the launched page is reachable, so the ask can be released');
     await page?.evaluate(() => window.localStorage.setItem('ify.suite.rotate', 'go'));
 
+    // THE PAGE LOAD ITSELF LEFT THROUGH THE FIRST EGRESS: the relay is really in the path, so what follows is a
+    // measurement of the browser's traffic and not of the relay's own bookkeeping.
+    const arrival = await waitFor(() => carriedBy.some((entry) => entry.path === '/app'));
+    check(arrival, 'the target document was fetched from the site', JSON.stringify(carriedBy));
+    equal(
+      carriedBy.find((entry) => entry.path === '/app')?.egress,
+      'one',
+      'and it came through the FIRST egress — the proxy the launch installed'
+    );
+
     // ------------------------------------------------------------------ [2] the rotation, from the payload
     section(2, 'the payload rotates and is answered — and NOTHING is stopped, restarted or relaunched');
 
@@ -320,6 +343,18 @@ async function main() {
     equal(moved.relay?.port, egress.relay?.port, 'the browser still talks to the same relay port');
     equal(moved.relay?.upstreamId, second.id, 'and the relay now dials the NEW proxy');
     equal(session?.browserInfo?.proxy, second.id, 'the browser snapshot reports the egress in use');
+
+    /**
+     * THE NEXT REQUEST FROM THE SAME DOCUMENT LEAVES THROUGH THE NEW PROXY — asked of the BROWSER's stack and
+     * answered by the site, which stamps the egress that carried it. This is the assertion the rotation exists
+     * for: a swap that only changed what the relay reports about itself would pass every check above and still
+     * send the site the address it had just refused. (The long-lived tunnel case — Chrome reusing a CONNECT made
+     * on the old egress, which is what the relay's drain closes — is pinned by
+     * `test/unit/browser-relay.test.js`, where a real client socket holds a tunnel across a swap.)
+     */
+    const who = await page?.evaluate(() => fetch('/who').then((answer) => answer.text())).catch(() => null);
+    equal(String(who ?? '').trim(), 'two', 'the next request from the SAME document left through the NEW egress');
+    equal(launches.length, 1, 'and it was made by the browser that was already running');
 
     // ------------------------------------------------------------------ [3] the payload's own words
     section(3, 'the payload was answered IN THE SAME DOCUMENT, and kept running after it');

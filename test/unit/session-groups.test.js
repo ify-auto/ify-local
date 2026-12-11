@@ -608,6 +608,120 @@ try {
     joined.status = realStartingStatus;
   }
 
+  // ---------------------------------------------------------------- [9.8] STOP PREEMPTS A START
+  section(9.8, 'a Stop PREEMPTS a group start that is still opening children — the operator always wins');
+
+  {
+    const groupId = controlGroup.group.id;
+    const ids = controlIds;
+
+    /**
+     * A START IS IN FLIGHT, holding the group lock, and two children are "coming up":
+     *
+     *   - the first is ALREADY at its `starting` checkpoint, so the first sweep can cancel it;
+     *   - the second still looks STOPPED at that moment and only reaches `starting` a moment later — the race a
+     *     single snapshot loses, which is what used to leave a browser opening behind the operator's Stop.
+     */
+    const early = restarted.sessions.get(ids[1]);
+    const realEarlyStatus = early.status.bind(early);
+    early.status = () => ({ ...realEarlyStatus(), state: 'IDLE', transition: 'starting' });
+
+    const late = restarted.sessions.get(ids[2]);
+    const realLateStatus = late.status.bind(late);
+    let lateStarting = false;
+    late.status = () => ({
+      ...realLateStatus(),
+      state: lateStarting ? 'IDLE' : 'STOP',
+      transition: lateStarting ? 'starting' : null
+    });
+
+    const stopped = [];
+    const undos = [early, late].map((child) => {
+      const original = child.stop;
+      child.stop = async (options = {}) => {
+        stopped.push({ id: child.id, force: options?.force === true });
+        return { ok: true, sessionId: child.id, state: 'STOP' };
+      };
+      return () => {
+        child.stop = original;
+      };
+    });
+    // The starts only have to be IN FLIGHT; they must never reach a browser in this suite.
+    const startUndos = ids.map((id) => {
+      const child = restarted.sessions.get(id);
+      if (!child) return () => {};
+      const original = child.start;
+      child.start = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return { ok: true, sessionId: id };
+      };
+      return () => {
+        child.start = original;
+      };
+    });
+
+    const inFlight = await restarted.sessions.startGroup(groupId, { wait: false });
+    check(inFlight?.accepted === true, 'a group start is accepted and running', JSON.stringify(inFlight?.error ?? ''));
+
+    // The late child reaches its checkpoint WHILE the stop is sweeping.
+    const lateTimer = setTimeout(() => {
+      lateStarting = true;
+    }, 30);
+
+    const stopWhileStarting = await restarted.sessions.stopGroup(groupId);
+    clearTimeout(lateTimer);
+
+    check(
+      stopWhileStarting?.ok === true,
+      'the Stop is SERVED, not refused as `group_busy` — it outranks the start',
+      JSON.stringify(stopWhileStarting?.error ?? '')
+    );
+    check(
+      stopWhileStarting?.error !== 'group_busy',
+      'and the in-flight start never refuses it',
+      String(stopWhileStarting?.error)
+    );
+    check(
+      stopped.some((entry) => entry.id === ids[1] && entry.force === true),
+      'a child already STARTING is cancelled with force',
+      JSON.stringify(stopped)
+    );
+    check(
+      stopped.some((entry) => entry.id === ids[2] && entry.force === true),
+      'and a child that only STARTED during the sweep is caught too — that is the race a single snapshot loses',
+      JSON.stringify(stopped)
+    );
+    check(
+      (stopWhileStarting?.results ?? []).every((entry) => entry.sessionId !== ids[2] || entry.skipped !== true),
+      'the late child is reported as STOPPED, not as skipped',
+      JSON.stringify((stopWhileStarting?.results ?? []).filter((entry) => entry.sessionId === ids[2]))
+    );
+    check(
+      (stopWhileStarting?.results ?? []).filter((entry) => ids.includes(entry.sessionId)).length === 3,
+      'every child is reported exactly once',
+      JSON.stringify((stopWhileStarting?.results ?? []).map((entry) => entry.sessionId))
+    );
+
+    // NOTHING STARTS INSIDE A STOP THAT IS RUNNING: the group is held while the sweep is in flight.
+    const secondStop = await restarted.sessions.stopGroup(groupId, { wait: false });
+    check(secondStop?.accepted === true, 'a further stop is accepted while the children are settled', String(secondStop?.error));
+    const refusedStart = await restarted.sessions.start(ids[0]);
+    check(
+      refusedStart?.ok === false && refusedStart?.error === 'group_stopping',
+      'a start asked for while the group is being stopped is refused by name',
+      JSON.stringify(refusedStart)
+    );
+
+    // AND THE GROUP IS FREE AGAIN AFTERWARDS: the lock the stop took is released, so the operator can act on it.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const afterStop = await restarted.sessions.stopGroup(groupId);
+    check(afterStop?.ok === true, 'a later operation is not refused as busy', String(afterStop?.error));
+
+    for (const undo of [...undos, ...startUndos]) undo();
+    early.status = realEarlyStatus;
+    late.status = realLateStatus;
+  }
+
   // ---------------------------------------------------------------- [10] delete
   section(10, 'a delete stops first, removes every child, and only then the parent');
 

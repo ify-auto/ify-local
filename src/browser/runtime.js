@@ -1011,16 +1011,58 @@ export function createBrowserRuntime({
   }
 
   /**
+   * DELIVERS ONE `actions` ENVELOPE INTO THE DOCUMENT, AND READS THE DOCUMENT'S OWN ANSWER.
+   *
+   * ONE implementation for the two things that travel this way, because they ARE the same delivery: the
+   * operator's `ui.trigger` (a click asking the payload to run a button it registered) and the Organizer's
+   * decision (a main session telling one of its children what to do). The hook is the one the page already
+   * exposes (`window.__ifyDeliver`, on the reserved actions channel), the payload's own handler —
+   * registered with `IFY.events.on` — runs IN THE PAGE, and its answer travels back here.
+   *
+   * THE PAYLOAD DECIDES WHAT HAPPENS. Nothing in this server interprets the action, no code is accepted from
+   * a surface, and the wording of a refusal belongs to the caller: a trigger has said "trigger" since the
+   * extension era, and an Organizer decision is not a trigger.
+   */
+  async function deliverEnvelope(target, envelope, { actionId = null, step = 'action', unanswered = 'the document did not answer' } = {}) {
+    try {
+      const answer = await target.evaluate(
+        (payload) =>
+          typeof window.__ifyDeliver === 'function'
+            ? window.__ifyDeliver(payload.tag, payload.method, payload.params)
+            : { handled: false, results: [], reason: 'no_facade' },
+        { tag: ACTIONS_CHANNEL, method: `actions.${envelope?.action ?? 'action'}`, params: envelope }
+      );
+
+      if (answer === false || answer === null || answer === undefined) {
+        return refusal('action_undelivered', 'this document has no handler for the action');
+      }
+      const handled = answer?.handled === true;
+      const results = Array.isArray(answer?.results) ? answer.results : [];
+      const detail = { actionId, action: envelope?.action ?? null };
+      if (!handled) {
+        log.info('browser', { step: `${step}-unhandled`, sessionId: localSession(), ...detail });
+        return { ok: true, handled: false, results, actionId };
+      }
+
+      log.info('browser', { step: `${step}-delivered`, sessionId: localSession(), ...detail, answers: results.length });
+      return { ok: true, handled: true, results, actionId };
+    } catch (error) {
+      log.warn('browser', {
+        step: `${step}-delivery-failed`,
+        sessionId: localSession(),
+        actionId,
+        message: String(error?.message ?? error).slice(0, 200)
+      });
+      return refusal('action_undelivered', unanswered);
+    }
+  }
+
+  /**
    * DELIVERS ONE `actions / ui / trigger` INTO THE DOCUMENT.
    *
-   * The operator's click is a REQUEST to the payload, not a command this server executes: the trigger
-   * travels through the SAME delivery hook the page already exposes (`window.__ifyDeliver`), on the
-   * reserved actions channel, and the payload's own handler — registered with `IFY.events.on` — runs in
-   * the page. Its answer travels back here, so a caller can report what the handler said.
-   *
-   * THE PAYLOAD DECIDES WHAT HAPPENS. Nothing in this server interprets the action, and no code is
-   * accepted from the surface: the cPanel sends an id, and the id must already be registered by THIS
-   * session's document (the session checks that before calling this).
+   * The cPanel sends an id and nothing else, and the id must already be registered by THIS session's document
+   * (the session checks that before calling this), so a surface can never invoke an action the payload never
+   * asked for.
    */
   async function triggerAction({ id, action = null } = {}) {
     const target = requirePage();
@@ -1036,36 +1078,47 @@ export function createBrowserRuntime({
       context: { sessionId: localSession(), pageId: installed?.pageId ?? null, executionId: executionId ?? null }
     };
 
-    try {
-      const answer = await target.evaluate(
-        (payload) =>
-          typeof window.__ifyDeliver === 'function'
-            ? window.__ifyDeliver(payload.tag, payload.method, payload.params)
-            : { handled: false, results: [], reason: 'no_facade' },
-        { tag: ACTIONS_CHANNEL, method: 'actions.trigger', params: envelope }
-      );
+    return deliverEnvelope(target, envelope, {
+      actionId,
+      unanswered: 'the document did not answer the trigger'
+    });
+  }
 
-      if (answer === false || answer === null || answer === undefined) {
-        return refusal('action_undelivered', 'this document has no handler for the action');
-      }
-      const handled = answer?.handled === true;
-      const results = Array.isArray(answer?.results) ? answer.results : [];
-      if (!handled) {
-        log.info('browser', { step: 'action-unhandled', sessionId: localSession(), actionId });
-        return { ok: true, handled: false, results, actionId };
-      }
+  /**
+   * DELIVERS ONE SERVER-BUILT `actions` ENVELOPE INTO THE DOCUMENT — the Organizer's decision today.
+   *
+   * The caller supplies the class, the method and the data; the RUNTIME adds the document's own context
+   * (`sessionId`, `pageId`, `executionId`), because those are facts about this session's page and not
+   * something a caller may claim. Routing metadata the protocol defines — `mainSessionId`, `routedBy`,
+   * `requestedBy`, `correlates` — travels in the same `context`, which is where the contract puts it: OUTSIDE
+   * the event's own five fields.
+   *
+   * @param {{lan: string, action: string, data?: object, context?: object}} input
+   * @returns {Promise<object>} `{ ok, handled, results, actionId }`, or a named refusal
+   */
+  async function deliverAction({ lan = null, action = null, data = {}, context: routing = {} } = {}) {
+    const target = requirePage();
+    if (!target) return refusal('browser_unavailable', 'this session has no open page to deliver to');
 
-      log.info('browser', { step: 'action-delivered', sessionId: localSession(), actionId, answers: results.length });
-      return { ok: true, handled: true, results, actionId };
-    } catch (error) {
-      log.warn('browser', {
-        step: 'action-delivery-failed',
+    const actionClass = typeof lan === 'string' && lan.trim() ? lan.trim() : '';
+    if (!actionClass) return refusal('action_class_required', 'a delivery needs the action class it belongs to');
+    const method = typeof action === 'string' && action.trim() ? action.trim() : '';
+    if (!method) return refusal('action_required', 'a delivery needs the action it carries');
+
+    const envelope = {
+      type: 'actions',
+      lan: actionClass,
+      action: method,
+      data: isPlainObject(data) ? data : {},
+      context: {
         sessionId: localSession(),
-        actionId,
-        message: String(error?.message ?? error).slice(0, 200)
-      });
-      return refusal('action_undelivered', 'the document did not answer the trigger');
-    }
+        pageId: installed?.pageId ?? null,
+        executionId: executionId ?? null,
+        ...(isPlainObject(routing) ? routing : {})
+      }
+    };
+
+    return deliverEnvelope(target, envelope, { actionId: null, unanswered: 'the document did not answer the delivery' });
   }
 
   /** Releases the CDP session and every subscription it carried. */
@@ -1287,6 +1340,8 @@ export function createBrowserRuntime({
     applyProxy,
     clearProxy,
     triggerAction,
+    /** Delivers one server-built `actions` envelope (an Organizer decision) into this session's document. */
+    deliverAction,
     /** Shows the OPEN browser in a window (a controlled handoff); see `reveal()` above. */
     reveal,
     status,

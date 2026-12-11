@@ -10,8 +10,9 @@
  *   1. `listen()` reports the address the BROWSER is launched at, and `status()` carries no credential;
  *   2. a tunnel (`CONNECT`) and a plain absolute-form request both leave through the CURRENT upstream — that
  *      is what "the session runs through its proxy" means once the browser can no longer be told one;
- *   3. `set()` is THE ROTATION: the next connection leaves through the new upstream, and a tunnel that was
- *      already open keeps the egress it was made on (a rotation must not cut a request in half);
+ *   3. `set()` is THE ROTATION: the next connection leaves through the new upstream, AND the tunnels opened on
+ *      the old one are DRAINED — a browser pools its connections, so leaving them open would have the page keep
+ *      leaving through the egress it was just refused on (a rotation that changed nothing);
  *   4. the upstream's credentials are the RELAY's business — a proxy that answers 407 to a bare CONNECT is
  *      satisfied, and one that refuses the login is reported without quoting it;
  *   5. SOCKS5 (with authentication) and DIRECT are carried too, because those are the other egresses a stored
@@ -356,6 +357,21 @@ function sendOnTunnel(socket, { host = '127.0.0.1', port, path = '/' } = {}) {
   });
 }
 
+/**
+ * WAITS FOR A PREDICATE, so a drain is asserted as an OUTCOME instead of raced with a timer.
+ *
+ * A swap closes its tunnels after a grace; this is what lets the suite say "the tunnel is gone" rather than
+ * "the tunnel was gone 400 ms later, probably".
+ */
+async function waitUntil(predicate, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return false;
+}
+
 try {
   // ------------------------------------------------------------------ [1] the address the browser is given
   section(1, 'the relay listens on loopback and reports the address the browser is launched at');
@@ -388,7 +404,7 @@ try {
   check(String(absolute.body).includes('origin:/via-absolute'), 'with the target’s own body', absolute.body);
   equal(alpha.seen.requests, 1, 'and it was carried by the same upstream');
   // ------------------------------------------------------------------ [3] the rotation
-  section(3, '`set()` IS the rotation: new connections move, open tunnels do not');
+  section(3, '`set()` IS the rotation: new connections move, and the tunnels on the OLD egress are DRAINED');
 
   const held = await openTunnel(bound.port, originPort);
   check(held !== null, 'a tunnel is opened on the first upstream');
@@ -402,21 +418,32 @@ try {
   equal(switched.proxyId, 'PRX-B', 'and the one it moved to');
   equal(relay.status().upstreamId, 'PRX-B', 'the relay now reports the new upstream');
   equal(bravo.seen.connects, 0, 'and nothing has left through it yet');
+  equal(switched.draining, 1, 'the swap says it is draining the tunnel that was open on the old egress');
 
   const afterSwitch = await fetchThroughTunnel(bound.port, originPort, { path: '/after' });
   check(String(afterSwitch.answer).includes('origin:/after'), 'the next tunnel works', String(afterSwitch.answer).slice(0, 160));
   equal(bravo.seen.connects, 1, 'and it left through the NEW egress');
   equal(alpha.seen.connects, 2, 'while the old egress took no new connection');
 
-  // THE TUNNEL THAT WAS ALREADY OPEN IS UNTOUCHED: a rotation must not cut a request in half.
-  const stillSay = await sendOnTunnel(held, { port: originPort, path: '/still-open' });
-  check(
-    String(stillSay.body).includes('origin:/still-open'),
-    'the tunnel opened BEFORE the rotation still carries a request',
-    String(stillSay.body)
-  );
-  equal(bravo.seen.connects, 1, 'and it did not have to re-dial the new upstream');
-  held.destroy();
+  /**
+   * THE TUNNEL THAT WAS ALREADY OPEN IS CLOSED — and that IS the rotation for a browser.
+   *
+   * Chrome reuses the tunnel it has to an origin, so a swap that left this one open would have the page keep
+   * leaving through the egress it was just refused on while the relay reported the new one: a rotation that
+   * changed nothing on the wire, which is exactly the bug this drain exists to prevent.
+   */
+  const drained = await waitUntil(() => held.destroyed === true || held.readableEnded === true);
+  check(drained, 'the tunnel opened BEFORE the rotation is closed, so the browser has to dial again');
+  equal(alpha.seen.connects, 2, 'and the old egress never carried another request');
+  equal(relay.status().draining, 0, 'the drain is finished, and the relay says so');
+
+  // A TUNNEL OPENED AFTER THE ROTATION IS UNTOUCHED: the drain is about the OLD egress, never a new connection.
+  const fresh = await openTunnel(bound.port, originPort);
+  check(fresh !== null, 'a tunnel opened on the new upstream');
+  const freshSay = await sendOnTunnel(fresh, { port: originPort, path: '/fresh' });
+  check(String(freshSay.body).includes('origin:/fresh'), 'carries a request', String(freshSay.body));
+  equal(bravo.seen.connects, 2, 'through the NEW egress');
+  fresh.destroy();
   // ------------------------------------------------------------------ [4] credentials belong to the relay
   section(4, 'the upstream’s credentials are the RELAY’s business, and never a snapshot’s');
 
@@ -454,9 +481,10 @@ try {
   const direct = relay.set(null);
   equal(direct.ok, true, 'going direct is accepted');
   equal(direct.direct, true, 'and the relay says so');
+  const bravoBeforeDirect = bravo.seen.connects;
   const directAnswer = await fetchThroughTunnel(bound.port, originPort, { path: '/direct' });
   check(String(directAnswer.answer).includes('origin:/direct'), 'a tunnel is made to the target itself', String(directAnswer.answer).slice(0, 160));
-  equal(bravo.seen.connects, 1, 'with no proxy involved');
+  equal(bravo.seen.connects, bravoBeforeDirect, 'with no proxy involved');
   // ------------------------------------------------------------------ [7] what a record must be
   section(7, 'a record that cannot name an egress is refused, and "direct" is a decision');
 

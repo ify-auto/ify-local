@@ -5,7 +5,7 @@
  * that declaration, and the bridge sends it from the session's own document. This class is only the
  * LOCAL DESTINATION for that type, and it reads exactly three fields from the payload's `data`:
  *
- *   lan      the ACTION CLASS (`proxy`, `ui`)
+ *   lan      the ACTION CLASS (`proxy`, `ui`, `organizer`)
  *   action   the method under that class (`proxy.rotation`, `ui.render`, `ui.trigger`)
  *   data     the action's own payload
  *
@@ -15,6 +15,7 @@
  * (`static actions`), so an unknown `lan` or `action` is refused BY NAME rather than by a prototype walk.
  */
 
+import { OrganizerHandler } from './organizer-handler.js';
 import { ProxyHandler } from './proxy-handler.js';
 import { UIHandler } from './ui-handler.js';
 
@@ -42,7 +43,10 @@ export class ActionsHandler {
      */
     this.classes = new Map([
       ['proxy', new ProxyHandler({ sessions })],
-      ['ui', new UIHandler({ sessions })]
+      ['ui', new UIHandler({ sessions })],
+      // THE MAIN SESSION'S OWN EVENTS: one child reports to the server, and a member of its main session has
+      // a decision delivered back into one child (see `docs/organizer-contract.md`).
+      ['organizer', new OrganizerHandler({ sessions })]
     ]);
   }
 

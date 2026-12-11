@@ -268,7 +268,15 @@ localSessions.set(SESSION_C, sessionRow(SESSION_C, profileC.id, null, 'https://e
 const C = bridgeFor(SESSION_C, 13);
 
 const beforeValue = await read(C, 'account.email');
-check(beforeValue.ok === false || valueOf(beforeValue) === undefined, 'a profile with no value answers with nothing to read');
+// A DECLARED VALUE NOBODY HAS POPULATED IS NOT AN ERROR — it reads as the empty value of its declared type
+// (`''` for a string), which is the contract `src/data/index.js` states at length, so a payload's
+// `IFY.variables.get` always resolves with the shape it expects instead of rejecting. The bridge passes the
+// resolved value through and nothing else: `empty: true` stays a fact of the data layer.
+check(
+  beforeValue.ok === true && valueOf(beforeValue) === '',
+  'a profile with no value answers the empty value of its declared type',
+  JSON.stringify(beforeValue).slice(0, 160)
+);
 
 await profiles.setVariable(profileC.id, { path: 'account.email', value: 'c@example.test' });
 const withValue = await read(C, 'account.email');

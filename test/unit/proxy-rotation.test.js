@@ -450,6 +450,66 @@ try {
   equal(manager.rotationOf(live.id), null, 'the rotation lock is released with the answer');
   equal(scheduled.length, scheduledBefore, 'NOTHING was scheduled: no stop, no restart');
   equal(launches.length, launchesBefore, 'and no browser was launched, so no window was closed');
+
+  // ------------------------------------------------------------------ [10] the fallback relaunch
+  section(10, 'a RUNNING browser whose egress cannot move live is STOPPED and STARTED again on the same profile');
+
+  /**
+   * THE ONE CASE THE RELAY CANNOT COVER. A browser that is up but whose context cannot be given a new proxy
+   * (`restartRequired`) has no way to change egress under itself — Playwright applies a proxy when the context is
+   * created and never again. The rotation must then do what the operator asked for: STOP the browser and START it
+   * again, on the SAME persistent profile (same directory, so cookies, storage and the proxy reservation
+   * survive), with the new proxy as a launch option.
+   */
+  const stuck = make('PROF-ROTATION-11');
+  Object.defineProperty(stuck, 'isOpen', { value: true, configurable: true });
+  stuck.applyProxy = async () => ({
+    ok: true,
+    applied: null,
+    scope: 'session-profile',
+    live: false,
+    restartRequired: true
+  });
+
+  const relaunches = [];
+  stuck.restart = async (options = {}) => {
+    relaunches.push({ reason: options?.reason ?? null });
+    return { ok: true, sessionId: stuck.id, state: 'OPEN', restarted: true };
+  };
+
+  const scheduledBeforeFallback = scheduled.length;
+  const launchesBeforeFallback = launches.length;
+  const stuckAnswer = await rotate(stuck.id, { reason: 'egress-was-refused' });
+
+  equal(stuckAnswer.ok, true, 'the rotation is served', JSON.stringify(stuckAnswer).slice(0, 200));
+  equal(stuckAnswer.restart, 'scheduled', 'it says the browser is being relaunched — never that the egress moved live');
+  equal(stuckAnswer.resume, 'document_start', 'and that the payload runs again once the browser is back');
+  equal(stuckAnswer.restartRequired, true, 'honest: the new egress is NOT in effect yet');
+  equal(stuckAnswer.appliesTo, 'current', 'the session adopts it now, through that relaunch');
+  equal(scheduled.length, scheduledBeforeFallback + 1, 'exactly ONE relaunch is scheduled');
+  equal(
+    scheduled[scheduledBeforeFallback].ms,
+    ROTATION_GRACE_MS,
+    'after the documented grace, so the answer reaches the document before its browser is replaced'
+  );
+  equal(relaunches.length, 0, 'and it runs AFTER the answer — the caller is the document it destroys');
+  equal(launches.length, launchesBeforeFallback, 'no browser was launched by the rotation itself');
+  equal(
+    manager.rotationOf(stuck.id)?.restart,
+    'scheduled',
+    'the lock is held while the relaunch runs, so nothing collides with it'
+  );
+
+  const duringRelaunch = await rotate(stuck.id);
+  equal(duringRelaunch.ok, false, 'a second rotation in that window is refused');
+  equal(duringRelaunch.error, 'rotation_in_progress', 'by name');
+
+  // THE WORK THAT WAS SCHEDULED: it must actually stop and start the session — the same one, same profile.
+  await scheduled[scheduledBeforeFallback].run();
+  equal(relaunches.length, 1, 'the scheduled work restarts the session');
+  equal(relaunches[0].reason, 'egress-was-refused', 'with the reason the payload gave');
+  equal(manager.rotationOf(stuck.id), null, 'and the lock is released when it is done');
+  check(manager.get(stuck.id) === stuck, 'the SAME session — same id, same persistent profile — is the one that came back');
 } catch (error) {
   fail += 1;
   console.log(`  FAIL  the suite crashed: ${error?.stack ?? error}`);

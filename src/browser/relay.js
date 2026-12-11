@@ -9,10 +9,16 @@
  *
  * SO THE BROWSER IS GIVEN AN ADDRESS THAT NEVER CHANGES. Every launch is pointed at this relay, bound to
  * `127.0.0.1` on a port the operating system assigns, and the relay dials the REAL upstream — the proxy the
- * session selected. A rotation is then a swap of the relay's upstream, and it is complete the moment it
- * returns: the next connection the browser makes leaves through the new egress, in a headless session and in
- * a session with a window, with no stop, no restart and no document lost. Connections already open keep the
- * egress they were made on, which is what lets an in-flight request finish instead of being cut off.
+ * session selected. A rotation is then a swap of the relay's upstream: the next connection the browser makes
+ * leaves through the new egress, in a headless session and in a session with a window, with no stop, no
+ * restart and no document lost.
+ *
+ * AND A BROWSER DOES NOT ASK AGAIN — IT POOLS. Chrome keeps a tunnel to an origin alive and sends the next
+ * request (and every HTTP/2 stream after it) through that same tunnel, so a swap that only changed what a NEW
+ * connection uses would be invisible to the page that asked for it: the site would keep seeing the egress it
+ * had just refused, which is exactly a rotation that bought nothing. So a swap DRAINS the tunnels opened on
+ * the old egress — `RELAY_DRAIN_GRACE_MS` for a response already in flight to finish, and never past
+ * `RELAY_DRAIN_CAP_MS` — which is what makes Chrome dial again through the new upstream.
  *
  * WHAT IT SPEAKS. It is an HTTP proxy to the browser (that is all Chrome needs to be told), and it carries
  * the four upstreams the proxy component stores:
@@ -28,7 +34,9 @@
  *   `listen()`     once, before the browser is launched. The port is read back from the RUNNING server, never
  *                  probed beforehand, so no other process can take it in between;
  *   `set(record)`  any number of times, at any moment. It never throws, never refuses because a tunnel is
- *                  open, and never touches the browser: it swaps the upstream the NEXT connection will use;
+ *                  open, and never touches the browser: it swaps the upstream the NEXT connection will use and
+ *                  drains the tunnels that were opened on the old one, so the page that asked cannot keep
+ *                  leaving through the egress it was refused on;
  *   `close()`      once, when the browser is closed. It ends the listener and every tunnel it carried.
  *
  * WHAT IT NEVER DOES. It logs nothing about a credential (`status()` reports an upstream ID and a port), it
@@ -45,6 +53,17 @@ export const RELAY_HOST = '127.0.0.1';
 
 /** How long an upstream may take to accept a connection, or to answer a CONNECT/handshake. */
 export const DEFAULT_RELAY_TIMEOUT_MS = 20000;
+
+/**
+ * HOW LONG A TUNNEL OPENED ON THE OLD EGRESS MAY LIVE AFTER A SWAP.
+ *
+ * A response already in flight is given this long to finish before its tunnel is closed. It is a grace, not a
+ * promise: a rotation that left a refused egress open would be a rotation that changed nothing.
+ */
+export const RELAY_DRAIN_GRACE_MS = 400;
+
+/** The longest a tunnel may survive a swap, whatever it is still moving. A rotation is not a suggestion. */
+export const RELAY_DRAIN_CAP_MS = 3000;
 
 /** How large a proxy's own answer (a CONNECT head) may be before it is refused as unusable. */
 const MAX_HEAD_BYTES = 64 * 1024;
@@ -402,6 +421,18 @@ function stripHopByHop(headers = {}) {
 }
 
 /**
+ * HOW MANY BYTES A TUNNEL HAS MOVED IN TOTAL — the measurement a drain decides with.
+ *
+ * `bytesRead`/`bytesWritten` are cumulative node counters, so comparing two readings answers the only question
+ * a swap needs answered: is this tunnel carrying something right now, or is the browser merely holding it open
+ * to send its next request through the egress that was just replaced?
+ */
+function carriedBytes(client, upstreamSocket) {
+  const count = (socket) => Number(socket?.bytesRead ?? 0) + Number(socket?.bytesWritten ?? 0);
+  return count(client) + count(upstreamSocket);
+}
+
+/**
  * A connection record's upstream, normalized — or `null` for "direct".
  *
  * `set(null)` is a DECISION (run direct), not a mistake, so it is not refused; a record that IS given but
@@ -444,6 +475,18 @@ export function createEgressRelay({
   let switchedAt = null;
   /** The upstream sockets this relay carries, so `close()` can end them instead of leaking them. */
   const carried = new Set();
+  /**
+   * THE TUNNELS THAT ARE OPEN, each with the byte count it last showed.
+   *
+   * `carried` is what `close()` ends; this is what a SWAP drains. A byte counter is the only honest way to tell
+   * a response in flight (it is moving bytes, so it earns one more grace) from a connection a browser is merely
+   * holding open to reuse (it is not, so it goes now).
+   */
+  const tunnels = new Set();
+  /** How many tunnels a swap is still closing — `0` when nothing is being drained. */
+  let draining = 0;
+  /** The pending drain step, so `close()` can end it instead of leaving a timer behind. */
+  let drainTimer = null;
 
   /**
    * THE SEED, and it is not allowed to fail quietly: a record the caller passed that cannot be read would
@@ -460,13 +503,18 @@ export function createEgressRelay({
    * THE SWAP — what a rotation is, from this module's point of view.
    *
    * It is synchronous on purpose: the caller is answering a payload, and the answer must describe an egress
-   * that is already in effect for everything the browser does next. An OPEN TUNNEL IS NOT TOUCHED — cutting a
-   * request off mid-flight would be a rotation that broke the page it was asked to help.
+   * that is already in effect for everything the browser does next.
+   *
+   * AND IT DRAINS WHAT IS OPEN ON THE OLD EGRESS. A browser reuses its tunnels, so swapping `upstream` alone
+   * would leave the asking document leaving through the very address it was refused on until Chrome felt like
+   * closing that socket. The tunnels are closed instead — after a grace, so a response already on the wire can
+   * finish — and the next request the page makes has no choice but to dial again, through the new upstream.
    */
   function set(connection) {
     const normalized = normalize(connection);
     if (normalized.ok !== true) return normalized;
     const previous = upstream;
+    const changed = (previous?.id ?? null) !== (normalized.upstream?.id ?? null);
     upstream = normalized.upstream;
     switchedAt = iso();
     log.info('relay', {
@@ -474,14 +522,19 @@ export function createEgressRelay({
       sessionId,
       from: previous?.id ?? null,
       to: upstream?.id ?? null,
-      direct: upstream === null
+      direct: upstream === null,
+      tunnels: tunnels.size
     });
+    if (changed) drain();
     return {
       ok: true,
       proxyId: upstream?.id ?? null,
       previousId: previous?.id ?? null,
       direct: upstream === null,
-      port
+      port,
+      /** How many tunnels opened on the old egress are being closed, so the new one is the only way out. */
+      draining,
+      tunnels: tunnels.size
     };
   }
 
@@ -516,10 +569,89 @@ export function createEgressRelay({
     }
   };
 
+  /** Ends ONE tunnel from both sides, and forgets it. Never throws: a tunnel may already be gone. */
+  const closeTunnel = (open) => {
+    tunnels.delete(open);
+    carried.delete(open.upstream);
+    try {
+      open.client.destroy();
+    } catch {
+      // The browser already went away.
+    }
+    try {
+      open.upstream.destroy();
+    } catch {
+      // The upstream already went away.
+    }
+  };
+
+  /**
+   * THE DRAIN — what makes a swap REAL to a browser that keeps its connections.
+   *
+   * A tunnel opened on the old egress is closed, so the next request the page makes has to dial again and
+   * therefore leaves through the new upstream. Two rules keep that honest in both directions:
+   *
+   *   - a tunnel that is MOVING BYTES is carrying a response, so it is given one more grace (`RELAY_DRAIN_GRACE_MS`)
+   *     instead of being cut mid-flight;
+   *   - nothing survives `RELAY_DRAIN_CAP_MS`. An egress the portal has already refused is not worth a request
+   *     that has not finished — and a rotation that leaves the old tunnel open is a rotation that did nothing.
+   *
+   * It is fire-and-forget on purpose: `set()` answers the caller immediately, because the answer is about the
+   * EGRESS (already swapped) and never about a socket the browser may still be draining.
+   */
+  function drain() {
+    if (drainTimer) {
+      clearTimeout(drainTimer);
+      drainTimer = null;
+    }
+    if (tunnels.size === 0) {
+      draining = 0;
+      return;
+    }
+
+    const deadline = Date.now() + RELAY_DRAIN_CAP_MS;
+    draining = tunnels.size;
+    log.info('relay', { step: 'drain', sessionId, tunnels: tunnels.size, upstream: upstream?.id ?? null });
+
+    const step = () => {
+      drainTimer = null;
+      if (tunnels.size === 0) {
+        draining = 0;
+        return;
+      }
+      const expired = Date.now() >= deadline;
+      for (const open of [...tunnels]) {
+        const moved = carriedBytes(open.client, open.upstream);
+        if (moved !== open.moved && !expired) {
+          // Still carrying something: one more grace, and the cap is what stops it being endless.
+          open.moved = moved;
+          continue;
+        }
+        closeTunnel(open);
+      }
+      draining = tunnels.size;
+      if (tunnels.size > 0) {
+        drainTimer = setTimeout(step, RELAY_DRAIN_GRACE_MS);
+        drainTimer?.unref?.();
+        return;
+      }
+      log.info('relay', { step: 'drained', sessionId, upstream: upstream?.id ?? null });
+    };
+
+    drainTimer = setTimeout(step, RELAY_DRAIN_GRACE_MS);
+    drainTimer?.unref?.();
+  }
+
   /** Ends one client's tunnel from BOTH sides, so neither half is left half-open. */
   const join = (client, upstreamSocket) => {
     carried.add(upstreamSocket);
-    const forget = () => carried.delete(upstreamSocket);
+    const open = { client, upstream: upstreamSocket, moved: carriedBytes(client, upstreamSocket) };
+    tunnels.add(open);
+    const forget = () => {
+      carried.delete(upstreamSocket);
+      tunnels.delete(open);
+      if (tunnels.size === 0) draining = 0;
+    };
     upstreamSocket.on('close', forget);
     upstreamSocket.on('error', forget);
 
@@ -764,6 +896,13 @@ export function createEgressRelay({
     const currentServer = server;
     server = null;
     port = null;
+    if (drainTimer) {
+      clearTimeout(drainTimer);
+      drainTimer = null;
+    }
+    draining = 0;
+    for (const open of [...tunnels]) closeTunnel(open);
+    tunnels.clear();
     for (const socket of carried) {
       try {
         socket.destroy();
@@ -806,7 +945,9 @@ export function createEgressRelay({
       url: port ? `http://${RELAY_HOST}:${port}` : null,
       upstreamId: upstream?.id ?? null,
       direct: upstream === null,
-      tunnels: carried.size,
+      tunnels: tunnels.size,
+      /** How many tunnels opened on the previous egress are still being closed after the last swap. */
+      draining,
       listeningSince,
       switchedAt
     };

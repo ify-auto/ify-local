@@ -123,6 +123,15 @@ try {
     triggerAction(sessionId, input) {
       calls.push({ kind: 'trigger', sessionId, input });
       return { ok: true, sessionId, actionId: input.id, delivered: true, handled: true, removed: false, actions: [] };
+    },
+    // THE ORGANIZER'S OWN TWO CALLS. This suite is about `ui`, so the manager stands in for them the way it
+    // stands in for the rotation: the ActionsHandler wires all three action classes, and the fake has to be
+    // the manager it claims to be. What the Organizer itself does is `unit/organizer-actions.test.js`.
+    organizerReport() {
+      return { ok: false, error: 'not_in_this_suite', message: 'the organizer is not exercised here' };
+    },
+    async organizerDecision() {
+      return { ok: false, error: 'not_in_this_suite', message: 'the organizer is not exercised here' };
     }
   };
 
