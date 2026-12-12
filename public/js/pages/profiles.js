@@ -86,6 +86,14 @@ export default {
         eyebrow: "Client",
         title: "Profiles",
         desc: "The identities you manage on this machine: their values, their Gmail access, and the Chrome profile each of their sessions runs in. Select one to work on its variables.",
+        // THE PAGE'S ONE ACTION lives here, beside the title, as it does on every
+        // other page: the list it acts on is the page, not one panel.
+        actions: [
+          actionButton("New profile", {
+            kind: "primary",
+            run: async () => openCreate(),
+          }),
+        ],
       }),
     );
 
@@ -402,15 +410,10 @@ export default {
           }),
       });
 
+      // NO PANEL HEAD AT ALL: the navigation, the page header and the tab already
+      // say "Profiles", and the one action now sits in the page header. A panel
+      // head with a lone button was a fourth heading over the same word.
       const panelNode = panel({
-        title: "Profiles",
-        actions: [
-          actionButton("New profile", {
-            kind: "primary",
-            size: "sm",
-            run: async () => openCreate(),
-          }),
-        ],
         content: [countNode, gallery.element],
       });
 

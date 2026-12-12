@@ -182,10 +182,12 @@ const FIXTURES = `
   window.__addSessions = (count) => {
     const added = [];
     for (let index = 0; index < count; index += 1) {
-      const id = `SESSION-FILLER${1000 + index}`;
+      // Concatenation, not a nested template literal: this code lives INSIDE the
+      // FIXTURES template string, where a second pair of backticks ends it.
+      const id = 'SESSION-FILLER' + (1000 + index);
       const session = {
         id,
-        label: `Filler ${index + 1}`,
+        label: 'Filler ' + (index + 1),
         state: 'IDLE',
         busy: false,
         localProfileId: null,

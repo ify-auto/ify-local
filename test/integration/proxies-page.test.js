@@ -88,6 +88,11 @@ const chrome = spawn(
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
+    // THE WINDOW IS NOT ALWAYS IN FRONT: without these, Chrome throttles a hidden or occluded tab's timers to
+    // once a minute, and a page that waits 1s for a re-read would look like a hung evaluate.
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
     '--window-size=1440,960',
     `--remote-debugging-port=${DEBUG_PORT}`,
     'about:blank'
@@ -325,7 +330,77 @@ try {
   check(/gate\.example\.test:8080:operator:secret/.test(surface.placeholder), 'the textarea shows an example of THAT shape', surface.placeholder.slice(0, 60));
 
 
-  // ------------------------------------------------------------------ [2] the stored pool
+  // ------------------------------------------------------------------ [1b] the rack
+  section('1b', 'the rack: one slot per stored proxy, in the pool’s order, and it is the page’s first band');
+
+  const rack = JSON.parse(
+    (await evaluate(
+      `JSON.stringify({
+        panels: [...document.querySelectorAll('#proxies-test-root .panel')].map((n) => n.querySelector('.panel-title, h2')?.textContent?.trim() ?? ''),
+        firstPanelTitle: document.querySelector('#proxies-test-root .panel')?.querySelector('.panel-title, h2')?.textContent?.trim() ?? '',
+        slots: [...document.querySelectorAll('#proxies-test-root .rack-slot')].map((n) => ({
+          class: n.className,
+          title: n.getAttribute('title') ?? ''
+        })),
+        label: document.querySelector('#proxies-test-root .rack')?.getAttribute('aria-label') ?? '',
+        pagerHost: Boolean(document.querySelector('#proxies-test-root .rack-pager')),
+        tally: [...document.querySelectorAll('#proxies-test-root .tally')].map((n) => ({
+          value: n.querySelector('.tally-value')?.textContent ?? '',
+          label: n.querySelector('.tally-label')?.textContent ?? ''
+        })),
+        schemes: [...document.querySelectorAll('#proxies-test-root .scheme-chip')].map((n) => n.textContent.trim()),
+        focusable: document.querySelectorAll('#proxies-test-root .rack button, #proxies-test-root .rack [tabindex]').length
+      })`
+    )) ?? '{}'
+  );
+
+  check(rack.slots.length === 4, 'four stored proxies are four slots', String(rack.slots.length));
+  check(
+    rack.slots.map((slot) => (slot.title.match(/10\.0\.0\.(\d)/) ?? [])[1]).join('') === '1234',
+    'in the pool’s own order',
+    JSON.stringify(rack.slots.map((slot) => slot.title))
+  );
+  check(rack.slots[0].class.includes('is-default'), 'the default proxy is the one carrying the bar', rack.slots[0].class);
+  check(
+    rack.slots[3].class.includes('is-in-use'),
+    'the proxy a session holds is the lit one',
+    rack.slots[3].class
+  );
+  check(
+    rack.slots[1].class.includes('is-idle') && rack.slots[1].class.includes('is-in-use') === false,
+    'an enabled proxy nobody is out through is idle',
+    rack.slots[1].class
+  );
+  check(rack.slots[2].class.includes('is-disabled'), 'a switched-off proxy is dim, and keeps its slot', rack.slots[2].class);
+  check(
+    rack.label === '4 stored proxies: 1 in use, 2 idle, 1 disabled',
+    'the rack states the pool in words, for a screen reader',
+    rack.label
+  );
+  check(
+    JSON.stringify(rack.tally) ===
+      JSON.stringify([
+        { value: '4', label: 'Stored' },
+        { value: '3', label: 'Enabled' },
+        { value: '1', label: 'In use' },
+        { value: '2', label: 'Idle' }
+      ]),
+    'the instrument line counts what the slots show',
+    JSON.stringify(rack.tally)
+  );
+  check(
+    rack.schemes.join(',') === 'http3,socks51',
+    'the schemes present are read off the records',
+    JSON.stringify(rack.schemes)
+  );
+  check(rack.focusable === 0, 'the rack is a picture, not a stack of buttons', String(rack.focusable));
+  check(
+    rack.panels[0] === 'Replace the proxy pool' && rack.panels[1] === 'The pool' && rack.panels[2] === 'Stored proxies',
+    'the page reads composer -> pool -> records',
+    JSON.stringify(rack.panels)
+  );
+  check(rack.pagerHost === true, 'and the strip is mounted on the shared gallery, pager host and all');
+
   section(2, 'the stored pool: compact cards with the address, the credential marker and the owner');
 
   const cards = JSON.parse(
@@ -455,6 +530,52 @@ try {
     })()`,
     true
   );
+
+  // ------------------------------------------------------------------ [2d] the record's dialog
+  section('2d', 'a record opens its own dialog: every fact the client holds, and the one action it offers');
+
+  const details = JSON.parse(
+    (await evaluate(
+      `(async () => {
+        const row = [...document.querySelectorAll('#proxies-test-root .proxy-card')].find((n) => n.dataset.proxy === 'PRX-A');
+        const button = [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Details');
+        button.focus();
+        button.click();
+        await new Promise((r) => setTimeout(r, 400));
+        const modal = document.querySelector('#modal-root .modal');
+        const text = modal?.textContent ?? '';
+        const result = {
+          opened: Boolean(modal),
+          title: modal?.querySelector('.modal-title')?.textContent ?? '',
+          body: modal?.querySelector('.modal-body')?.textContent ?? '',
+          labels: [...(modal?.querySelectorAll('.card-label') ?? [])].map((n) => n.textContent.trim()),
+          buttons: [...(modal?.querySelectorAll('button') ?? [])].map((b) => (b.textContent || b.getAttribute('aria-label') || '').trim()),
+          credentials: /operator:secret|secret/i.test(text),
+          rowStillThere: document.querySelectorAll('#proxies-test-root .proxy-card').length
+        };
+        // CLOSING RESTORES FOCUS to the button that opened it.
+        modal?.querySelector('.modal-close')?.click();
+        await new Promise((r) => setTimeout(r, 400));
+        result.closed = Boolean(document.querySelector('#modal-root .modal'));
+        result.focusBack = document.activeElement?.textContent?.trim() ?? '';
+        return JSON.stringify(result);
+      })()`,
+      true
+    )) ?? '{}'
+  );
+
+  check(details.opened === true, 'the row opens a dialog');
+  check(details.title === 'Alpha', 'titled with the record’s own name', details.title);
+  check(/http:\/\/10\.0\.0\.1:8080/.test(details.body), 'the address, in full', details.body.slice(0, 80));
+  check(/Stored on this machine/.test(details.body), 'the credential MARKER, never the credential', details.body.slice(0, 200));
+  check(/PRX-A/.test(details.body), 'and the record’s id, for a support call', details.body.slice(-80));
+  check(details.labels.includes('Holder') && details.labels.includes('Default'), 'the facts are the shared label-over-value rows', JSON.stringify(details.labels));
+  check(details.body.includes('Yes'), 'the default is stated as a fact', details.body.slice(0, 120));
+  check(details.credentials === false, 'no credential value is rendered anywhere in it');
+  check(details.buttons.includes('Remove'), 'and the one action it offers is the row’s own Remove', JSON.stringify(details.buttons));
+  check(details.rowStillThere === 4, 'closing changes nothing');
+  check(details.closed === false, 'the dialog closes when asked');
+  check(details.focusBack === 'Details', 'and focus goes back to the button that opened it', details.focusBack);
 
   // ------------------------------------------------------------------ [3] a refused list
   section(3, 'a refused list names its lines and writes NOTHING');
@@ -782,6 +903,100 @@ try {
   check(runtime.intervals === 0, 'no repeating timer was created', String(runtime.intervals));
   check(runtime.location === '/index.html', 'the document never navigated', runtime.location);
   check(jsErrors.length === 0, 'no step threw a JavaScript error', jsErrors.join(' | '));
+
+  // ------------------------------------------------------------------ [9] the rack's pagination
+  section(9, 'the rack pages the pool with the SHARED control, three rows at a time');
+
+  const paging = JSON.parse(
+    (await evaluate(
+      `(async () => {
+        // A pool far bigger than one page: one page holds the columns the panel lays out, times THREE.
+        const many = [];
+        for (let i = 0; i < 240; i += 1) {
+          many.push({
+            id: 'PRX-B' + String(i).padStart(3, '0'),
+            label: 'Gate ' + i,
+            url: 'http://10.9.0.' + (i % 250) + ':9000',
+            line: '10.9.0.' + (i % 250) + ':9000',
+            scheme: i % 7 === 0 ? 'socks5' : 'http',
+            host: '10.9.0.' + (i % 250),
+            port: 9000,
+            enabled: i % 11 !== 0,
+            hasPassword: false
+          });
+        }
+        window.__proxies = many;
+        window.__owners = [];
+        window.__selected = null;
+        // A replacement re-reads the pool; the fixture answers it, so the pool above is what comes back.
+        window.__preview = null;
+        window.__replace = { ok: true, replaced: true, removed: 0, imported: many.length };
+
+        const area = document.querySelector('#proxies-test-root textarea');
+        area.value = '203.0.113.10:8080:user:pass';
+        [...document.querySelectorAll('#proxies-test-root button')].find((b) => b.textContent.trim() === 'Replace proxy pool').click();
+        await new Promise((r) => setTimeout(r, 300));
+        [...document.querySelectorAll('#modal-root .modal-actions .btn')].find((b) => /Replace pool/i.test(b.textContent)).click();
+        await new Promise((r) => setTimeout(r, 700));
+
+        // THE RACK RE-MEASURES ITSELF when the pool changes, so the reading is taken once the strip has settled
+        // (the slot count and the column count agree) rather than mid-reflow.
+        const grid = document.querySelector('#proxies-test-root .rack');
+        const columnsOf = () => getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+        for (let tick = 0; tick < 40; tick += 1) {
+          await new Promise((r) => setTimeout(r, 50));
+          if (document.querySelectorAll('#proxies-test-root .rack-slot').length === columnsOf() * 3) break;
+        }
+
+        const columns = columnsOf();
+        const page1 = [...document.querySelectorAll('#proxies-test-root .rack-slot')];
+        const nav = document.querySelector('#proxies-test-root .rack-pager .pagination');
+        const info = nav?.querySelector('.pagination-info')?.textContent ?? '';
+        const next = [...(nav?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Next');
+        const firstBefore = page1[0]?.getAttribute('title') ?? '';
+        next?.click();
+        await new Promise((r) => setTimeout(r, 400));
+        const page2 = [...document.querySelectorAll('#proxies-test-root .rack-slot')];
+        const columns2 = columnsOf();
+        return JSON.stringify({
+          total: many.length,
+          columns,
+          columns2,
+          slots: page1.length,
+          capacity: columns * 3,
+          capacity2: columns2 * 3,
+          navTag: nav?.tagName ?? '',
+          info,
+          info2: document.querySelector('#proxies-test-root .rack-pager .pagination-info')?.textContent ?? '',
+          nextDisabled: next ? next.disabled : null,
+          movedOn: page2[0]?.getAttribute('title') !== firstBefore,
+          page2Slots: page2.length,
+          rows: new Set(page2.map((node) => Math.round(node.getBoundingClientRect().top))).size,
+          tally: document.querySelector('#proxies-test-root .tally-value')?.textContent ?? ''
+        });
+      })()`,
+      true
+    )) ?? '{}'
+  );
+
+  check(paging.navTag === 'NAV', 'the rack is paged by the shared control', paging.navTag);
+  check(/Page 1 of \d+/.test(paging.info), 'which names the page it is on', paging.info);
+  check(
+    new RegExp(`${paging.total} proxies in the pool`).test(paging.info),
+    'and how many proxies it is paging through',
+    paging.info
+  );
+  check(paging.slots === paging.capacity, 'one page holds exactly THREE rows of slots', `${paging.slots} of ${paging.capacity}`);
+  check(paging.slots < paging.total, 'so a big pool is never drawn all at once', `${paging.slots} of ${paging.total}`);
+  check(paging.nextDisabled === false, 'and Next is offered');
+  check(/Page 2 of/.test(paging.info2) && paging.movedOn === true, 'clicking it draws the next page', paging.info2);
+  check(paging.rows === 3, 'which is THREE rows of marks, on the page it moved to', String(paging.rows));
+  check(
+    paging.page2Slots > paging.columns2 * 2,
+    'filled past the second row, so the third is really used',
+    `${paging.page2Slots} over ${paging.columns2} columns`
+  );
+  check(paging.tally === String(paging.total), 'while the counts still describe the WHOLE pool', paging.tally);
 } catch (error) {
   fail += 1;
   console.log(`  FAIL  the suite threw: ${error?.message ?? error}`);

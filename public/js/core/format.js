@@ -112,6 +112,17 @@ export function statusBadge(label, tone = '') {
   return el('span', { class: `badge badge-${cls}`, text: shown });
 }
 
+/**
+ * A headline number, set as a FIGURE.
+ *
+ * A number is the loudest thing in its tile; a value that is a word (`Connected`,
+ * `blsify@4.8.5`) is not a figure and is set at text size, so the strip never
+ * shouts a status at the size of a count. The test is on the value itself, not on
+ * its length: `9` and `12` are figures, `None` is not.
+ */
+const FIGURE = /^-?\d[\d.,]*\s*%?$/;
+const isFigure = (value) => FIGURE.test(String(value ?? '').trim());
+
 /** One headline number with its label and an optional sub-line. */
 export function metric(label, value, { sub = '', tone = '' } = {}) {
   const shown = String(value ?? '\u2014');
@@ -120,7 +131,7 @@ export function metric(label, value, { sub = '', tone = '' } = {}) {
     { class: 'metric' },
     el('div', { class: 'metric-label', text: label }),
     el('div', {
-      class: `metric-value${tone ? ` ${tone}` : ''}${shown.length > 9 ? ' is-text' : ''}`,
+      class: `metric-value${tone ? ` ${tone}` : ''}${isFigure(shown) ? '' : ' is-text'}`,
       text: shown,
       title: shown
     }),

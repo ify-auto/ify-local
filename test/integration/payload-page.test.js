@@ -17,8 +17,8 @@
 
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { rmSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { hasServer, serverRoot as serverCheckout, skip } from '../helpers/repo-roots.js';
@@ -175,8 +175,31 @@ async function local(method, path, body) {
   return { status: response.status, body: await response.json().catch(() => null) };
 }
 
-/** The document the Payload page renders. */
+/** The document the Payload page renders: the component's OPERATIONAL state, and nothing else. */
 const inventory = async () => (await local('GET', '/api/payloads')).body;
+
+/**
+ * WHAT IS ACTUALLY ON DISK, read from the runtime's own storage root (`/api/status.storage.payloads`).
+ *
+ * This is how the active-only contract is checked from outside: the API deliberately publishes no inventory, so
+ * the truth about which versions exist has to come from the filesystem.
+ */
+const payloadRoot = async () => {
+  // The runtime publishes its storage root on the sessions status document (a diagnostic for the Sessions page).
+  const value = (await local('GET', '/api/sessions/status')).body?.storage?.payloads ?? null;
+  if (!value) return null;
+  // The root is published as it was configured: absolute in production, relative in a checkout.
+  return isAbsolute(value) ? value : resolve(process.cwd(), value);
+};
+const versionsOnDisk = async () => {
+  const root = await payloadRoot();
+  if (!root) return [];
+  try {
+    return readdirSync(join(root, ID)).sort();
+  } catch {
+    return [];
+  }
+};
 
 try {
   // ------------------------------------------------------------------ [1] sign in
@@ -186,47 +209,59 @@ try {
   check(signedIn.status === 200 && signedIn.body?.account?.state === 'signed_in', 'the account signs in through the local API', String(signedIn.body?.account?.state));
 
   check(
-    await waitFor(async () => (await inventory())?.status?.stream?.state === 'open'),
-    'the upstream WebSocket opens (reported in the same status document the page reads)'
+    await waitFor(async () => (await inventory())?.payload?.listening === true),
+    'the upstream WebSocket opens (the component reports it is listening)'
   );
 
   // ------------------------------------------------------------------ [2] the first fetch
-  section(2, 'the reconciliation frame gives a fresh client its payload');
+  section(2, 'the reconciliation frame gives a fresh client its component');
 
-  const fetched = await waitFor(async () => (await inventory())?.status?.ready === true);
+  const fetched = await waitFor(async () => (await inventory())?.payload?.ready === true);
   const document = await inventory();
+  const shown = document?.payload ?? {};
 
-  check(fetched, 'the payload is fetched, verified and committed with no operator action', JSON.stringify(document?.status?.blocked ?? null));
-  check(document?.status?.payloadId === ID, 'the active payload id is the one the server announced', String(document?.status?.payloadId));
-  check(document?.status?.version === '1.1.0', 'and its active version', String(document?.status?.version));
-  check(document?.status?.ready === true, 'the gate agrees it may run');
-  check(typeof document?.status?.keyId === 'string' && document.status.keyId.length > 0, 'the verifying key is named', String(document?.status?.keyId));
+  check(fetched, 'the component is fetched, verified and committed with no operator action', JSON.stringify(shown?.blocked ?? null));
+  check(shown.version === '1.1.0', 'the document names the active version', String(shown.version));
+  check(shown.ready === true, 'and that the component may run');
+  check(shown.integrity === 'verified', 'and that it passed verification', String(shown.integrity));
+  check(shown.installed === true && typeof shown.updatedAt === 'string', 'with the time it was accepted');
 
-  const versions = Array.isArray(document?.payloads) ? document.payloads : [];
-  check(versions.length === 1, 'exactly one version is installed', String(versions.length));
-  check(versions[0]?.version === '1.1.0', 'and it is the active one', String(versions[0]?.version));
-  check(Array.isArray(versions[0]?.scriptNames) && versions[0].scriptNames.includes('login'), 'with its script', JSON.stringify(versions[0]?.scriptNames));
-  check(Number(versions[0]?.hashCount) > 0, 'and its delivered hashes', String(versions[0]?.hashCount));
-  check(versions[0]?.engine === '1.0.0', 'and the manifest it was verified with', String(versions[0]?.engine));
+  // ------------------------------------------------------------ [2b] CONFIDENTIALITY, OVER HTTP
+  section('2b', 'the API publishes the operational state, and nothing an operator could rebuild it from');
+
+  const serialised = JSON.stringify(document);
+  check(Object.prototype.hasOwnProperty.call(document ?? {}, 'payloads') === false, 'there is NO inventory in the document');
+  check(!serialised.includes('login'), 'no script name appears anywhere in it');
+  check(!/"keyId"|"hashCount"|"hashes"|"manifest"|"scripts"/.test(serialised), 'no key, hash, manifest or script list either');
+  check(!serialised.includes(ID), 'not even the internal payload id');
+  check(Object.keys(document ?? {}).join(',') === 'ok,payload', 'the response is exactly `{ ok, payload }`', Object.keys(document ?? {}).join(','));
+  const direct = await local('GET', '/api/payloads/refresh');
+  check(direct.status === 404 || direct.body?.ok !== true, 'there is no route that fetches payload content', String(direct.status));
+
+  // ------------------------------------------------------------ [2c] ACTIVE-ONLY, ON DISK
+  section('2c', 'this machine keeps exactly ONE version: the active one');
+
+  check((await versionsOnDisk()).join(',') === '1.1.0', 'one version directory exists, and it is the active one', (await versionsOnDisk()).join(','));
 
   // ------------------------------------------------------------------ [3] re-check
   section(3, 're-checking does not duplicate or lose what is stored');
 
   const rechecked = await local('POST', '/api/payloads/refresh', {});
   check(rechecked.status === 200 && rechecked.body?.ok === true, 'the operator re-check succeeds', JSON.stringify(rechecked.body?.result?.error ?? null));
-  check((await inventory())?.payloads?.length === 1, 'the inventory still holds one version, not two copies of the same one');
+  check(rechecked.body?.result?.version === '1.1.0', 'reporting the version that is active');
+  check((await versionsOnDisk()).join(',') === '1.1.0', 'and leaving one version on disk, not two copies of it');
 
   // ------------------------------------------------------------------ [4] a real update
-  section(4, 'an activation on the main server reaches the page without a re-check');
+  section(4, 'an activation on the main server reaches the client without a re-check');
 
   await release('1.1.1');
 
-  const updated = await waitFor(async () => (await inventory())?.status?.version === '1.1.1');
+  const updated = await waitFor(async () => (await inventory())?.payload?.version === '1.1.1');
   const after = await inventory();
-  check(updated, 'the new version becomes active on its own', String(after?.status?.version));
-  check(after?.payloads?.length === 2, 'and both versions stay installed', String(after?.payloads?.length));
-  check(after?.status?.ready === true, 'the gate is open on the new version');
-  check(after?.status?.stream?.state === 'open', 'the connection that carried it is still open');
+  check(updated, 'the new version becomes active on its own', String(after?.payload?.version));
+  check(after?.payload?.ready === true, 'the component is usable on the new version');
+  check(after?.payload?.listening === true, 'and the connection that carried it is still open');
+  check((await versionsOnDisk()).join(',') === '1.1.1', 'and the previous version is GONE from this machine', (await versionsOnDisk()).join(','));
 
   // ------------------------------------------------------------------ [5] a rollback
   section(5, 'a ROLLBACK on the main server becomes the active version on its own');
@@ -240,15 +275,25 @@ try {
     `${rolledBack.status} ${JSON.stringify(rolledBack.body).slice(0, 200)}`
   );
 
-  const reverted = await waitFor(async () => (await inventory())?.status?.version === '1.1.0');
+  const reverted = await waitFor(async () => (await inventory())?.payload?.version === '1.1.0');
   const afterRollback = await inventory();
-  check(reverted, 'the OLDER version becomes active with no operator action', String(afterRollback?.status?.version));
-  check(afterRollback?.status?.ready === true, 'and the gate is open on it');
+  check(reverted, 'the OLDER version becomes active with no operator action', String(afterRollback?.payload?.version));
+  check(afterRollback?.payload?.ready === true, 'and the component is usable on it');
   check(
-    afterRollback?.payloads?.some((entry) => entry.version === '1.1.0'),
-    'the rollback target is the stored version that is active'
+    (await versionsOnDisk()).join(',') === '1.1.0',
+    'the rollback target is the ONLY version left on this machine',
+    (await versionsOnDisk()).join(',')
   );
-  check(afterRollback?.status?.stream?.state === 'open', 'and the connection is still open');
+  check(afterRollback?.payload?.listening === true, 'and the connection is still open');
+
+  // ------------------------------------------------------------------ [6] the page itself
+  section(6, 'the page renders that document, and says nothing it was not given');
+
+  const pageSource = readFileSync(join(here, '..', '..', 'public', 'js', 'pages', 'payload.js'), 'utf8');
+  const pageCode = pageSource.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, ' ');
+  check(!/dataTable\(|versions\(/.test(pageCode), 'the page has no inventory and no table');
+  check(!/(scriptNames|hashCount|manifest|keyId|payloadId)/.test(pageCode), 'and no internal field is named in it');
+  check(/payload\.version/.test(pageCode) && /payload\.ready/.test(pageCode), 'it renders the operational facts instead');
 } catch (error) {
   fail += 1;
   console.log(`  FAIL  the suite threw: ${error?.message ?? error}`);

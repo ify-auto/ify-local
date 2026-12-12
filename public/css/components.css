@@ -46,7 +46,7 @@
 
 .btn:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--surface-2);
-  border-color: var(--accent-line);
+  border-color: var(--border-strong);
   color: var(--text-strong);
 }
 
@@ -71,17 +71,20 @@
   cursor: progress;
 }
 
+/* ONE FILL, ONE COLOUR. The primary action is the only filled control on a
+   page, and it is flat: a gradient inside a button is a sheen, not an
+   instruction. The soft top highlight gives it an edge without a glow. */
 .btn-primary {
-  background: linear-gradient(180deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 78%, var(--accent-deep)) 100%);
+  background: var(--accent);
   border-color: transparent;
   color: var(--on-accent);
+  box-shadow: var(--shadow-inset);
 }
 
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-strong);
   border-color: transparent;
   color: var(--on-accent);
-  filter: brightness(1.04);
 }
 
 /* The explicit secondary: a bordered, transparent control beside a primary one. */
@@ -144,15 +147,25 @@
   margin-bottom: var(--field-gap);
 }
 
+/* A field label is the shared LABEL role: sentence case, one size, no tracking.
+   The label names the field; it does not compete with the value under it. */
 .field label,
 .field > label {
   display: block;
   margin-bottom: var(--space-2);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
+}
+
+/* A field's help line. It was only defined inside a dialog, so every hint on a
+   page fell back to body text and read as a heading. */
+.field-hint {
+  margin: var(--space-1) 0 0;
   font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-subtle);
+  line-height: var(--leading-normal);
+  color: var(--muted);
 }
 
 .input {
@@ -1169,14 +1182,19 @@ select.input {
    so the strip never collapses into a menu; it scrolls horizontally instead, which needs no
    breakpoint and keeps every tab reachable. */
 
+/* THE STRIP IS A SECTION SWITCH, NOT A CONTROL PANEL: a hairline baseline with
+   the selected tab marked by a rule under it and a heavier weight. It is full
+   width, so it reads as the top of the content it belongs to instead of a
+   floating box above it. */
 .tabs {
-  display: inline-flex;
-  gap: var(--tabs-gap);
-  padding: var(--space-1);
-  margin-bottom: var(--space-4);
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
-  border: var(--border-width) solid var(--tabs-border);
-  border-radius: var(--radius-lg);
+  display: flex;
+  gap: var(--space-5);
+  padding: 0;
+  margin-bottom: var(--space-5);
+  background: transparent;
+  border: 0;
+  border-bottom: var(--border-width) solid var(--tabs-border);
+  border-radius: 0;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -1192,20 +1210,22 @@ select.input {
   align-items: center;
   gap: var(--space-2);
   min-height: var(--tab-h);
-  padding: 0 var(--tab-pad-x);
-  border: var(--border-width) solid transparent;
-  border-radius: var(--radius-md);
+  padding: 0 var(--space-1);
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: var(--border-width-strong) solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--tab-color);
   font: inherit;
   font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
   transition:
     color var(--fast) var(--ease),
-    background var(--fast) var(--ease),
-    border-color var(--fast) var(--ease);
+    border-color var(--fast) var(--ease),
+    background var(--fast) var(--ease);
 }
 
 .tab .tab-icon {
@@ -1226,12 +1246,14 @@ select.input {
 }
 
 /* Selected — whether the component stated it with the attribute (the accessible truth) or a page kept
-   a legacy `.is-active` class. */
+   a legacy `.is-active` class. The rule under the label and the heavier weight mark it; colour is the
+   third cue, never the only one. */
 .tab.is-active,
 .tab[aria-selected='true'] {
-  background: var(--bg-elevated);
-  border-color: var(--accent-line);
+  background: transparent;
+  border-bottom-color: var(--tab-indicator);
   color: var(--tab-color-active);
+  font-weight: var(--weight-semibold);
 }
 
 /* A count inside a tab (e.g. "Variables 3"). */
@@ -1338,10 +1360,10 @@ select.input {
 }
 
 .choice-label {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  color: var(--label-color);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
 }
 
 .choice {
@@ -1350,16 +1372,24 @@ select.input {
   gap: 6px;
 }
 
-.choice-option {
+/* `.field label` styles a label ABOVE a control; an option IS a label around a
+   control, so it needs the more specific selector to keep its own row layout and
+   text size instead of inheriting the field-label block. */
+.choice-field .choice-option {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 6px var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 .choice-option:hover {
@@ -1369,17 +1399,19 @@ select.input {
 /* The SELECTED segment is marked on its own box too, so the choice reads at a glance — `:has()` is
    supported by the Chrome this client drives. */
 .choice-option:has(.choice-input:checked) {
-  border-color: var(--cyan);
-  background: color-mix(in srgb, var(--cyan) 10%, transparent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
 }
 
 /* The radio itself is the state: it stays visible, because a segment that only changes colour is a
-   choice a colour-blind operator cannot read. */
+   choice a colour-blind operator cannot read. `color-scheme` keeps the native glyph dark-theme, so an
+   unchecked radio is a hairline circle instead of a white dot on a dark surface. */
 .choice-input {
   width: 14px;
   height: 14px;
   margin: 0;
-  accent-color: var(--cyan);
+  accent-color: var(--accent);
+  color-scheme: dark;
   cursor: pointer;
 }
 
@@ -1394,9 +1426,11 @@ select.input {
   font-size: var(--text-sm);
 }
 
-/* The CHOSEN segment is marked by its own outline, next to the radio dot. */
+/* The CHOSEN segment is marked by its own outline, next to the radio dot, and by
+   the weight of its label — the accent stays in the box, not in the words. */
 .choice-input:checked + .choice-text .choice-title {
-  color: var(--cyan);
+  color: var(--white);
+  font-weight: var(--weight-semibold);
 }
 
 .choice-input:checked + .choice-text {
@@ -1431,5 +1465,171 @@ select.input {
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
+}
+
+
+/* ---------------------------------------------------------------- motion (§27)
+ *
+ * THE ONE MOTION SYSTEM. `core/motion.js` decides WHEN a surface arrives or marks a change; these are the
+ * only rules that decide HOW. Transform and opacity are the only properties animated (a flash animates a
+ * background tint), so nothing animates a layout box, and `prefers-reduced-motion` already stills every
+ * animation through `base.css` — the helpers additionally skip the work entirely.
+ *
+ * The durations are tokens, the curve is the system's `--ease-out`, and nothing here loops.
+ */
+
+@keyframes motion-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes motion-fade-out {
+  to { opacity: 0; }
+}
+
+@keyframes motion-lift-out {
+  to { opacity: 0; transform: translateY(4px) scale(0.99); }
+}
+
+@keyframes motion-slide-out {
+  to { opacity: 0; transform: translateX(12px); }
+}
+
+@keyframes motion-flash {
+  from { background-color: var(--motion-flash-color); }
+  to { background-color: transparent; }
+}
+
+/* An arriving section. `both` keeps it invisible during its stagger delay, so a list of sections reads in
+   order instead of all appearing at once. */
+.motion-enter {
+  animation: motion-enter var(--slow) var(--ease-out) both;
+  animation-delay: var(--motion-delay, 0ms);
+}
+
+/* A change that just happened. One short wipe in the tone of what changed, then the surface is quiet again. */
+.motion-flash {
+  animation: motion-flash var(--medium) var(--ease-out);
+  --motion-flash-color: var(--accent-soft);
+}
+
+.motion-flash.is-success { --motion-flash-color: var(--success-soft); }
+.motion-flash.is-warning { --motion-flash-color: var(--warning-soft); }
+.motion-flash.is-error { --motion-flash-color: var(--error-soft); }
+
+/* ---------------------------------------------------------------- selectable row (§28)
+ *
+ * ONE ROW OF A LIST THE OPERATOR MAY CHOOSE SEVERAL OF (`components/select-row.js`). The control underneath
+ * is a real checkbox — focus, Space and `aria-checked` are the platform's — and the mark is drawn here: a
+ * square that fills with the accent and pops its glyph in. A browser-default checkbox is never shown.
+ */
+
+.select-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid transparent;
+  border-left: var(--border-width-strong) solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.select-row:hover {
+  background: color-mix(in srgb, var(--surface) 52%, transparent);
+}
+
+.select-row.is-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  border-left-color: var(--accent);
+}
+
+/* VISIBLE TO A KEYBOARD, INVISIBLE TO THE EYE: the input keeps its place in the tab order and its semantics,
+   and the mark is what the surface draws. */
+.select-row-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.select-row-mark {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: transparent;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.select-row-glyph {
+  width: 11px;
+  height: 11px;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.select-row.is-selected .select-row-mark {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.select-row.is-selected .select-row-glyph {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.select-row-input:focus-visible + .select-row-mark {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-offset);
+}
+
+.select-row-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.select-row-title {
+  font-size: var(--text-xs);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.select-row.is-selected .select-row-title {
+  color: var(--text-strong);
+}
+
+.select-row-sub {
+  font-size: var(--text-3xs);
+  color: var(--text-subtle);
+}
+
+.select-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ---------------------------------------------------------------- leaving surfaces (§27) */
+
+/* A toast leaves the way it arrived, instead of vanishing between two frames. */
+.toast.is-leaving {
+  animation: motion-slide-out var(--normal) var(--ease) forwards;
+  pointer-events: none;
 }
 

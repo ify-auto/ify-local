@@ -116,5 +116,37 @@ check(page.includes("I've signed in"), 'a "check again" action exists while wait
 check(page.includes('Sign out and forget'), 'and the full sign-out is offered');
 check(page.includes('never sees your password'), 'and the page says IFY never sees the Google password');
 
+// ------------------------------------------------------------------ [7] the composition
+section(7, 'the page is a dossier: a chain, ledger rows, a roster of shared rows, one measured band');
+
+// SHARED COMPONENTS ONLY. Every visible control comes from the panel's own vocabulary — a raw `<button
+// class="btn…">` written by the page is exactly the drift this section exists to prevent.
+check(page.includes("from '../components/select-row.js'"), 'the roster rows come from the shared select row');
+check(page.includes("from '../core/motion.js'"), 'and the page uses the shared motion utilities');
+check(page.includes("from '../components/dropdown.js'"), 'the activity filter is the shared dropdown');
+check(page.includes("from '../components/states.js'"), 'loading and empty states are the shared ones');
+check(!/el\(\s*'button'/.test(page), 'the page builds no raw button of its own');
+check(!/class:\s*'btn/.test(page), 'and never names a button class itself', 'a `btn` class is written in the page');
+check(!/checkbox/.test(page), 'no checkbox is built here: the control belongs to the shared row');
+
+// THE COMPOSITION.
+check(/class: 'dossier'/.test(page), 'the Status tab is a dossier: the chain beside the record');
+check(/class: 'chain'/.test(page), 'the authorization chain is an ordered list of hops');
+check(/['"]aria-label['"]: 'Authorization chain'/.test(page), 'labelled for a screen reader');
+check(/class: 'ledger'/.test(page), 'the facts are ledger rows');
+check(/class: .capacity\$?\{?/.test(page), 'the audience states its capacity as one band');
+check(/class: 'roster'/.test(page), 'the accounts are a roster');
+check(/selectRow\(/.test(page), 'built from the shared select row');
+check(/emptyState\(/.test(page), 'an empty audience explains what to do next');
+check(/createDropdown\(/.test(page), 'the activity log is filtered with the shared dropdown');
+check(!/metricRow\(/.test(page), 'and the three oversized metric tiles are GONE');
+check(/enter\(/.test(page), 'the paint is staged with the shared entrance');
+check(/flash\(/.test(page), 'and an operation result is marked with the shared flash');
+
+// THE FACTS ARE THE SERVER'S: every field rendered is one the account document publishes.
+for (const field of ['keyStatus', 'profileId', 'clientId', 'registered', 'lastCheckedAt', 'keyExpires', 'profileStatus', 'ownerStatus']) {
+  check(page.includes(field), `the page renders ${field} from the account document`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail === 0 ? 0 : 1;

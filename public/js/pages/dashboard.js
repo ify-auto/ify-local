@@ -110,8 +110,9 @@ export default {
       const counts = sessions?.counts ?? {};
       const runs = sessions?.runs?.counts ?? {};
       const payload = status.payload ?? {};
-      // `/api/payloads` publishes its own status document; `/api/status` carries the same one.
-      const payloadStatus = payloads?.status ?? payload;
+      // ONE DOCUMENT: `/api/status` carries the payload's CURATED status (installed, version, ready, a safe
+      // sentence). The per-version inventory it used to publish is gone, so nothing here reads an id or a list.
+      const payloadStatus = payload;
       const proxyList = proxies?.proxies ?? [];
       const proxyState = status.proxy ?? {};
       const mailbox = gmail?.gmail ?? {};
@@ -131,7 +132,7 @@ export default {
         counts.open,
         runs.recorded,
         runs.failed,
-        payloadStatus.payloadId,
+        payloadStatus.version,
         payload.ready,
         proxyList.length,
         proxyState.enabled,
@@ -148,7 +149,7 @@ export default {
             { label: 'Runs', value: runs.recorded ?? 0, sub: `${runs.failed ?? 0} failed` },
             {
               label: 'Payload',
-              value: payloadStatus.payloadId ?? 'None',
+              value: payloadStatus.version ?? 'None',
               sub: payload.ready ? 'Ready' : 'Not ready',
               tone: payload.ready ? 'accent' : 'alert'
             },
@@ -164,8 +165,8 @@ export default {
         status.version,
         status.account?.state ?? null,
         payload.ready,
-        payload.stream?.state ?? null,
-        payloadStatus.payloadId ?? payload.payloadId ?? null,
+        payload.listening === true,
+        payloadStatus.version ?? null,
         proxyList.length,
         proxyState.enabled ?? 0,
         proxyState.selected ?? null,
@@ -243,7 +244,7 @@ export default {
           title: 'Connections',
           desc: 'What this client is attached to. Open the owning page to change it.',
           content: el('div', { class: 'connection-grid' }, [
-            connection('Payload', payload.ready === true ? 'Ready' : 'Not ready', payload.ready ? statusBadge('ready', 'success') : statusBadge('not ready', 'warning'), payloadStatus.payloadId ?? payload.payloadId ?? 'No payload stored', () => navigate('/payload')),
+            connection('Payload', payload.ready === true ? 'Ready' : 'Not ready', payload.ready ? statusBadge('ready', 'success') : statusBadge('not ready', 'warning'), payloadStatus.version ?? 'No payload installed', () => navigate('/payload')),
             connection(`${proxyList.length} proxies`, `${proxyState.enabled ?? 0} enabled`, proxyList.length ? statusBadge('ready', 'success') : statusBadge('none', 'idle'), proxyState.selected ? 'A default is set' : 'No default selected', () => navigate('/proxies')),
             connection('Mailbox', mailboxAccess.state, mailboxAccess.badge, 'Google authorization', () => navigate('/profiles'))
           ])

@@ -1,22 +1,27 @@
 /**
- * Unit test: the Payload page, and the local API document it renders.
+ * Unit test: the Payload page as a RESTRICTED COMPONENT — its shape, and what it may never say.
  *
- * Two halves, one question — does the page tell the truth about the payload chain?
+ * The payload is a built-in automation component, not a user-managed resource. Two questions are pinned here, and
+ * neither of them is about pixels:
  *
- *   1. SOURCE: the page asks the documented route, renders the gate's own fields, has a loading and an
- *      error state with a retry, and NAMES EVERY state the upstream socket can report. A partial mapping
- *      used to fall through to "Idle", so a live connection was shown as doing nothing.
- *   2. CONTRACT: the closed set of connection states the pipeline accepts, and the real application's
- *      answer for `{ payloads, status }` — including the CONNECTION state when no payload is active yet,
- *      which is exactly the case a fresh installation is in.
+ *   1. IS THE DOCUMENT HARMLESS? `publicStatus()` is the only payload document a browser receives, so it is read
+ *      here key by key: the operational facts are present, and a script name, a hash, a signing key, a manifest, an
+ *      internal id or a raw verifier sentence cannot be, because they are not in it.
+ *   2. IS THE PAGE HARMLESS WITH IT? The page draws that document and nothing else: no table, no inventory, no
+ *      download, no markup from data, and no forbidden word anywhere in its source.
+ *
+ * WHAT IS REAL HERE: the modules as the client serves them, and the runtime's own status normaliser.
+ * WHAT IS NOT: a browser. What a rendered DOM contains is checked in `test/integration/payload-page.test.js`.
  *
  * Run with: node test/unit/payload-page.test.js
  */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { UPDATE_STAGES, createState, describe, markStage, publicStatus } from '../../src/payload/state.js';
+import { RETAINED_VERSIONS } from '../../src/payload/store.js';
 
 let pass = 0;
 let fail = 0;
@@ -32,107 +37,149 @@ const check = (condition, label, detail = '') => {
 const section = (n, title) => console.log(`\n[${n}] ${title}`);
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pageSource = readFileSync(join(here, '..', '..', 'public', 'js', 'pages', 'payload.js'), 'utf8');
+const root = join(here, '..', '..');
+const read = (...parts) => readFileSync(join(root, ...parts), 'utf8');
+const codeOf = (source) => source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, ' ');
 
-/**
- * The page's CODE, without its prose: the comments deliberately explain what the old mapping got wrong,
- * so a scan for those words has to read the code they describe.
- */
-const pageCode = pageSource.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^[ \t]*\/\/.*$/gm, ' ');
+const pageSource = read('public', 'js', 'pages', 'payload.js');
+const pageCode = codeOf(pageSource);
+const stateSource = read('src', 'payload', 'state.js');
+const storeSource = read('src', 'payload', 'store.js');
+const serverCode = codeOf(read('src', 'server.js'));
+const pipelineCode = codeOf(read('src', 'payload', 'pipeline.js'));
+const dashboardCode = codeOf(read('public', 'js', 'pages', 'dashboard.js'));
 
-// ------------------------------------------------------------------ [1] the page
-section(1, 'the page asks the documented route and renders the gate');
+// ------------------------------------------------------------------ [1] the page's shape
+section(1, 'the page: one component, one action, and the shared components it is built from');
 
-check(/api\.get\('\/api\/payloads'\)/.test(pageCode), 'it reads GET /api/payloads (the inventory + status document)');
-check(/api\.post\('\/api\/payloads\/refresh'/.test(pageCode), 'and re-checks through POST /api/payloads/refresh');
-check(!/api\.get\('\/api\/payload\/?['"]/.test(pageCode), 'it never asks for a payload itself: the server chooses the version');
+check(/api\.get\('\/api\/payloads'\)/.test(pageCode), 'it reads GET /api/payloads');
+check(/api\.post\('\/api\/payloads\/refresh'/.test(pageCode), 'and its one action asks the component to check');
+check(/pageHeader\(/.test(pageCode), 'the page header is the shared one');
+check(/panel\(/.test(pageCode), 'and the surface is the shared panel');
+check(/actionButton\(/.test(pageSource), 'its control is the shared action button');
+check(/statusBadge\(/.test(pageSource), 'its state is a shared badge');
+check(/loadingState\(/.test(pageCode) && /errorState\(/.test(pageCode), 'loading and failure use the shared states');
+check(
+  /from '..\/core\/motion\.js'/.test(pageSource) && /enter\(/.test(pageCode) && /flash\(/.test(pageCode),
+  'and motion comes from core/motion.js'
+);
+check(!/dataTable\(/.test(pageCode), 'there is NO versions table');
+check(!/versions\(/.test(pageCode), 'and nothing reads a version inventory');
+check(!/innerHTML|insertAdjacentHTML/.test(pageCode), 'no markup is built from data');
+check((pageCode.match(/actionButton\(/g) ?? []).length === 1, 'exactly ONE action on the page');
 
-for (const field of ['status.ready', 'status.blocked', 'status.reason', 'status.version', 'status.pendingUpdate', 'status.integrity', 'status.lastError']) {
-  check(pageCode.includes(field), `it renders ${field}`);
+// ------------------------------------------------------------------ [2] confidentiality, in the page
+section(2, 'the page cannot say what it was never allowed to know');
+
+for (const word of ['scriptNames', 'scripts', 'manifest', 'hashCount', 'hashes', 'keyId', 'payloadId']) {
+  check(!new RegExp(word, 'i').test(pageCode), `it never mentions ${word}`);
 }
-check(/describeStream|stream\.state/.test(pageCode), 'and it renders the upstream connection state');
+check(!/(?<!query)selector/i.test(pageCode), 'it names no selector');
+check(
+  !/createObjectURL|new Blob|download=|href\s*[:=]/.test(pageCode),
+  'it offers no download link, no blob and no href (a sentence may still say "download")'
+);
+check(!/setAttribute\('data-/.test(pageCode), 'it sets no data attribute that could carry an internal value');
+check(!/title:\s*[^,\n]*(keyId|payloadId|manifest|hash|scripts)/i.test(pageCode), 'and no tooltip carries an internal value');
 
-check(/loadingState\(/.test(pageCode), 'a loading state is shown while the document is read');
-check(/errorState\(/.test(pageCode), 'a failure is shown as an error state, not an empty inventory');
-check(/onRetry:\s*\(\)\s*=>\s*paint\(\)/.test(pageCode), 'the error state can be retried');
-check(/dataTable\(/.test(pageCode), 'the installed versions are a table');
-check(/empty:/.test(pageCode), 'and the empty case is explained');
+// ------------------------------------------------------------------ [3] the document the API answers
+section(3, 'publicStatus(): the operational facts, and nothing internal');
 
-section(2, 'every state the socket can report has a name');
+const internal = {
+  payloadId: 'proof-payload',
+  version: '1.2.0',
+  verifiedAt: '2026-11-28T09:00:00.000Z',
+  keyId: 'KEY-SECRET-01',
+  lastCheckAt: '2026-11-28T09:05:00.000Z',
+  stage: null,
+  ready: true,
+  blocked: null,
+  reason: null,
+  pendingUpdate: { kind: 'activate', version: '1.3.0', previous: '1.2.0', at: 'now', notifiedAt: 'now' },
+  integrity: null,
+  lastError: { code: 'hash_mismatch', message: 'script hashes do not match the signed manifest', at: 'now' },
+  stream: { state: 'open', reconnects: 4, lastEventAt: 'now', error: 'the socket closed (1006)' }
+};
 
-const { STREAM_STATES: PIPELINE_STATES, normalizeStream } = await import('../../src/payload/state.js');
-
-const mapBlock = pageCode.match(/const STREAM_STATES = Object\.freeze\(\{([\s\S]*?)\n\}\)/);
-check(mapBlock !== null, 'the page declares its own label map');
-
-const mapped = mapBlock ? [...mapBlock[1].matchAll(/^\s{2}([a-z_]+):/gm)].map((match) => match[1]) : [];
-const expected = [...PIPELINE_STATES].sort();
+const view = publicStatus(internal);
+const keys = Object.keys(view).sort();
 
 check(
-  JSON.stringify([...mapped].sort()) === JSON.stringify(expected),
-  'the page maps exactly the states the pipeline accepts',
-  `page=${JSON.stringify([...mapped].sort())} pipeline=${JSON.stringify(expected)}`
+  keys.join(',') ===
+    ['blocked', 'checkedAt', 'error', 'installed', 'integrity', 'listening', 'ready', 'reason', 'stage', 'update', 'updatedAt', 'version'].join(','),
+  'the document has exactly these keys',
+  keys.join(',')
 );
-check(!mapped.includes('live') && !mapped.includes('closed'), 'and none of the states nothing produces');
-check(/Unknown/.test(pageCode), 'an unrecognised state is reported as unknown, never mislabelled as idle');
+check(view.installed === true && view.version === '1.2.0', 'it states what is installed and which version');
+check(view.ready === true, 'and whether the component may run');
+check(view.integrity === 'verified', 'a verified version reads as a word, not a digest');
+check(view.update?.version === '1.3.0' && Object.keys(view.update).length === 1, 'an announced update is its version, nothing else');
+check(view.listening === true, 'connectivity is one boolean, not a socket log');
+check(!JSON.stringify(view).includes('KEY-SECRET-01'), 'the signing key is NOT in the document');
+check(!JSON.stringify(view).includes('proof-payload'), 'the internal payload id is NOT in the document');
+check(!/hash/i.test(JSON.stringify(view)), 'no verification detail is in the document');
 
-section(3, 'the closed set of connection states');
+const failed = publicStatus({
+  ...internal,
+  ready: false,
+  blocked: 'integrity',
+  integrity: { code: 'hash_mismatch', message: 'script a.js hash differs' }
+});
+check(failed.reason === 'the last download failed a safety check', 'a blocker is restated as one safe sentence', String(failed.reason));
+check(!/hash|script a\.js/i.test(JSON.stringify(failed)), 'and the verifier words never reach the document');
 
-check(PIPELINE_STATES.includes('open'), 'a live connection is "open"');
-check(PIPELINE_STATES.includes('retrying'), 'a dropped connection is "retrying"');
-check(!PIPELINE_STATES.includes('live') && !PIPELINE_STATES.includes('closed'), 'and neither legacy word is a state');
-check(normalizeStream({ state: 'open' }).state === 'open', 'a normaliser keeps "open"');
-check(normalizeStream({ state: 'nonsense' }).state === 'idle', 'and coerces an unknown state instead of storing it');
+const refused = publicStatus({ ...internal, lastError: { code: 'payload_refresh_failed', message: 'EACCES .../scripts/login.js' } });
+check(refused.error.message === 'the update could not be completed', 'a failure is restated, never quoted', String(refused.error?.message));
+
+const none = publicStatus({});
+check(none.installed === false && none.version === null && none.integrity === null, 'an empty client says nothing it does not know');
 
 
-// ------------------------------------------------------------------ [4] the real application
-section(4, 'the application answers the shape the page reads');
+// ------------------------------------------------------------------ [4] stage reporting
+section(4, 'the update stages are RECORDED, never estimated');
 
-const scratch = mkdtempSync(join(tmpdir(), 'ify-payload-page-'));
-process.env.LOCAL_DATA_DIR = scratch;
+check(UPDATE_STAGES.join(',') === 'downloading,verifying,activating,completing', 'four stages, in order', UPDATE_STAGES.join(','));
+check(createState({}).stage === null, 'a fresh record is in no stage');
+check(markStage(createState({}), 'verifying').stage === 'verifying', 'a real stage is stored');
+check(markStage(createState({}), 'inventing').stage === null, 'an invented stage is refused');
+check(markStage(markStage(createState({}), 'downloading'), null).stage === null, 'and the end of an attempt clears it');
+check(describe(markStage(createState({}), 'activating'), null).stage === 'activating', 'the internal status carries it too');
+check(!/setInterval|setTimeout/.test(codeOf(stateSource)), 'nothing in the state module advances a stage on a timer');
+check(/noteStage\('downloading'\)/.test(pipelineCode) && /noteStage\('verifying'\)/.test(pipelineCode), 'the pipeline records the stages it reaches');
+check(/noteStage\('activating'\)/.test(pipelineCode) && /noteStage\('completing'\)/.test(pipelineCode), 'all four of them');
+check(/noteStage\(null\)/.test(pipelineCode), 'and clears the stage however the attempt ends');
 
-try {
-  const { createApplication } = await import('../../src/app.js');
-  const { authorizedApi, authorize } = await import('../helpers/authorized-app.js');
-  const quiet = { info() {}, warn() {}, problem() {}, error() {}, debug() {} };
-  const app = createApplication({ serverApi: authorizedApi(), log: quiet });
-  await authorize(app);
+// ------------------------------------------------------------------ [5] the API boundary
+section(5, 'no route hands a browser a payload inventory');
 
-  const before = app.payloads.status();
-  check(before.payloadId === null, 'a fresh client runs no payload yet');
-  check(before.ready === false && before.blocked === 'no_payload', 'and says so structurally, not by omission');
-  check(typeof before.reason === 'string' && before.reason.length > 0, 'with a reason a person can read');
-  check(Array.isArray(app.payloads.versions()) && app.payloads.versions().length === 0, 'its inventory is empty, not broken');
+check(
+  /server\.get\('\/api\/payloads',[\s\S]{0,500}payload: app\.payloads\.publicStatus\(\)/.test(serverCode),
+  'GET /api/payloads answers the curated document'
+);
+check(!/res\.json\(\{\s*ok: true,\s*payloads:/.test(serverCode), 'and no longer a version list');
+check(/payload: app\.payloads\.publicStatus\(\)/.test(serverCode), '/api/status carries the same curated document');
+check(!/payload: app\.payloads\.status\(\)/.test(serverCode), 'never the internal one');
+check(!/server\.(get|post)\('\/api\/payloads\/:/.test(serverCode), 'there is no per-payload route');
+check(!/payloadId/.test(dashboardCode), 'and the Dashboard no longer reads an internal payload id');
 
-  // THE CONNECTION IS NOT THE PAYLOAD: it is reported even when nothing is active.
-  app.payloads.noteStream({ state: 'open', reconnects: 0, lastEventAt: '2026-01-01T00:00:00.000Z', error: null });
-  const connected = app.payloads.status();
-  check(connected.stream?.state === 'open', 'the socket state reaches the page with no payload active', JSON.stringify(connected.stream));
-  check(connected.payloadId === null, 'and it does not invent a payload to go with it');
+// ------------------------------------------------------------------ [6] the storage contract
+section(6, 'one version is retained: the active one');
 
-  app.payloads.noteStream({ state: 'retrying', reconnects: 2, error: 'the socket closed (1006)' });
-  check(app.payloads.status().stream?.state === 'retrying', 'a dropped connection is reported as such');
-  check(app.payloads.status().stream?.error === 'the socket closed (1006)', 'with the reason it dropped');
+check(RETAINED_VERSIONS === 1, 'the store declares a single retained version', String(RETAINED_VERSIONS));
+const storeCode = codeOf(storeSource);
+check(
+  /retain: \(payloadId, keepVersion = null\) => \{/.test(storeCode) && /prune\(payloadId, keepVersion\)/.test(storeCode),
+  'and exposes the cleanup the pipeline calls'
+);
+check(/readdirSync\(parent\)/.test(storeCode), 'which also sweeps a version directory no metadata knows about');
+check(/const keep = new Set\(\[current\(payloadId\), keepVersion\]/.test(storeCode), 'which keeps the ACTIVE version and the one just written');
+check(/startsWith\(`\$\{base\}\$\{sep\}`\)/.test(storeCode), 'every removal is confined to the payload root');
+check(/function dropVersion\(payloadId, version\)/.test(storeCode), 'and goes through one guarded door');
+check(!/KEEP_VERSIONS/.test(storeSource), 'the old three-version window is gone');
+check(/store\.retain\(id, verified\.version\)/.test(pipelineCode), 'the pipeline cleans up only AFTER activation');
+check(/step: 'retain-failed'/.test(read('src', 'payload', 'pipeline.js')), 'and a failed cleanup never fails the update');
 
-  // THE FIRST ANNOUNCEMENT IS THE SELECTION: a fresh client has no id in its configuration, so the
-  // notification names the payload it runs. It cannot be fetched here (nothing is signed in), which is
-  // reported rather than pretended.
-  const announced = await app.payloads.noteUpdate({ kind: 'activate', payloadId: 'proof-payload', version: '1.0.0' });
-  check(app.payloads.id === 'proof-payload', 'an announcement selects the payload when none is selected', String(app.payloads.id));
-  check(announced.ok === false, 'an unfetchable announcement is reported, never claimed as applied', JSON.stringify(announced));
-
-  // A notification for a payload this client does not run is not ours to apply.
-  const foreign = await app.payloads.noteUpdate({ kind: 'activate', payloadId: 'someone-else', version: '9.9.9' });
-  check(foreign.ok === false && foreign.error === 'not_our_payload', 'a notification for another payload is refused', JSON.stringify(foreign));
-
-  // Nothing above may have created a payload: a refusal must not leave an inventory behind.
-  check(app.payloads.versions().length === 0, 'and no payload was stored by any of it');
-  check(app.payloads.status().ready === false, 'so the gate is still closed');
-
-  await app.shutdown?.();
-} finally {
-  rmSync(scratch, { recursive: true, force: true });
-}
-
+// ------------------------------------------------------------------ summary
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
+

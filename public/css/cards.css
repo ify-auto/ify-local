@@ -193,12 +193,13 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 60%, transparent);
 }
 
-/* The width is set by the page from the CLAMPED percentage; the transition only smooths an update. */
+/* The width is set by the page from the CLAMPED percentage; the transition only smooths an update.
+   ONE flat tone: a gradient along a bar is a sheen, and the bar's job is to state a quantity. */
 .session-progress-fill {
   width: 0;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--ify-teal), var(--ify-teal-bright));
+  background: var(--accent);
   transition: width var(--fast) var(--ease);
 }
 
@@ -435,13 +436,14 @@
   grid-column: 1 / -1;
 }
 
+/* The label is the shared LABEL role: sentence case, no tracking, the muted
+   text step. Its size and colour are what separate it from the value beneath. */
 .card-shell .card-label,
 .modal-body .card-label {
   color: var(--card-shell-label-color);
   font-size: var(--card-shell-label-size);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
   overflow-wrap: anywhere;
 }
 
@@ -572,7 +574,7 @@
    facts on one card need it. */
 .session-group {
   flex: 0 0 auto;
-  width: 340px;
+  width: 420px;
   max-width: 100%;
   align-self: flex-start;
 }
@@ -581,6 +583,19 @@
    rather than read — the type sizes, the labels and the dividers stay the shell's own. */
 .session-group .card-field {
   gap: 2px;
+  padding-inline: 0 var(--space-3);
+}
+
+/* TWO COLUMNS, ONE TABLE. The cells' bottom rules meet because the column gap is
+   zero, and the rule between the columns states the pairing — before this each
+   cell carried a half-line, which read as a table with its middles missing. */
+.session-group .card-fields {
+  column-gap: 0;
+}
+
+.session-group .card-field:nth-child(even) {
+  padding-inline: var(--space-3) 0;
+  border-left: var(--card-shell-border-width) solid var(--card-shell-divider);
 }
 
 /* The five actions stay on ONE line: they never wrap into a block that makes the card tall. Their SIZE, padding
@@ -594,7 +609,7 @@
 /* A group one of whose children completed the workflow: the ring says so at a glance, and the state badge above
    says it in words. */
 .session-group.has-winner {
-  box-shadow: inset 0 0 0 1px var(--success, #2e7d32);
+  box-shadow: inset 0 0 0 1px var(--success-line);
 }
 
 /* A hint that says the request will be refused is a warning, never an error: nothing has been sent yet. */

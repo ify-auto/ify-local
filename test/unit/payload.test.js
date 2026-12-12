@@ -12,7 +12,7 @@
  */
 
 import { generateKeyPairSync, sign as edSign } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -325,6 +325,53 @@ try {
   store2.write(delivered(pair.sign, { version: '1.0.0' }).payload);
   check(store2.current('blsify') === '1.0.0', 'an older version delivered again becomes the current one');
   check(store2.isComplete('blsify', '1.0.0') === true, 'and its record is complete');
+
+  // ---------------------------------------------------------- [7b] ACTIVE-ONLY RETENTION
+  section('7b', 'one version is retained on this machine: the ACTIVE one');
+
+  const root2 = join(scratch, 'retain-payloads');
+  db.open(':memory:');
+  const keeper = createPayloadStore({ root: root2 });
+  const onDisk = () => (existsSync(join(root2, 'blsify')) ? readdirSync(join(root2, 'blsify')).sort() : []);
+
+  keeper.write(delivered(pair.sign, { version: '1.0.0' }).payload);
+  keeper.noteKey('blsify', '1.0.0', 'KEY-1');
+  check(onDisk().join(',') === '1.0.0', 'a first install leaves exactly one version', onDisk().join(','));
+
+  keeper.write(delivered(pair.sign, { version: '1.1.0' }).payload);
+  check(
+    onDisk().includes('1.0.0') && onDisk().includes('1.1.0'),
+    'a committed update keeps the ACTIVE version beside the new one until it is activated',
+    onDisk().join(',')
+  );
+  check(keeper.current('blsify') === '1.0.0', 'and the active reference has not moved yet');
+
+  keeper.noteKey('blsify', '1.1.0', 'KEY-1');
+  const removedVersions = keeper.retain('blsify', '1.1.0');
+  check(removedVersions.join(',') === '1.0.0', 'after activation the previous version is removed', removedVersions.join(','));
+  check(onDisk().join(',') === '1.1.0', 'so exactly ONE version remains on disk', onDisk().join(','));
+  check(keeper.read('blsify', '1.1.0') !== null, 'the active version is intact');
+  check(keeper.current('blsify') === '1.1.0', 'and still the active reference');
+  check(keeper.versions('blsify').length === 1, 'with one metadata row, not two');
+
+  check(keeper.retain('blsify', '1.1.0').length === 0, 'a second cleanup removes nothing (idempotent)');
+
+  // An ORPHAN directory — no metadata row knows about it — is not the active version either.
+  mkdirSyncSafe(join(root2, 'blsify', '0.9.0'));
+  keeper.retain('blsify', '1.1.0');
+  check(!onDisk().includes('0.9.0'), 'a version directory no metadata knows about is removed too', onDisk().join(','));
+
+  // The active version is never a candidate, even when the caller names a version it does not have.
+  keeper.retain('blsify', '9.9.9');
+  check(onDisk().join(',') === '1.1.0', 'the active version survives a cleanup that names another', onDisk().join(','));
+
+  // And nothing outside the payload root is reachable, whatever the id says.
+  const outside = join(scratch, 'not-a-payload');
+  mkdirSyncSafe(outside);
+  keeper.retain('..', '..');
+  keeper.retain('blsify', '../../not-a-payload');
+  check(existsSync(outside), 'a cleanup cannot escape the payload root');
+  check(existsSync(join(scratch, 'payloads')), 'and never reaches a sibling directory');
 } finally {
   db.close();
   rmSync(scratch, { recursive: true, force: true });

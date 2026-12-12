@@ -70,6 +70,15 @@
   --text-subtle: var(--subtle);
   --text-inverse: var(--ify-navy);
 
+  /* ---- 3a. The LABEL role ---------------------------------------------
+     A field label, a metric caption, a table header, a nav section title: all
+     the same voice, stated once. Sentence case, one size, no tracking — the
+     hierarchy comes from size and colour, never from shouting in capitals. */
+  --label-size: var(--text-2xs);
+  --label-weight: var(--weight-medium);
+  --label-tracking: 0.01em;
+  --label-color: var(--subtle);
+
   /* ---- 4. Brand accents ------------------------------------------------ */
   --cyan: var(--ify-teal-bright); /* the single interactive accent */
   --accent: var(--cyan);
@@ -281,14 +290,15 @@
   --card-shell-field-pad: 6px;
   --card-shell-field-gap: var(--space-4);
   --card-shell-field-label-gap: 1px;
-  /* Typography hierarchy: title → subtitle → label → value. */
+  /* Typography hierarchy: title → subtitle → label → value. The label is the
+     shared label role (sentence case, no tracking); the value is the fact. */
   --card-shell-title-size: var(--text-sm);
-  --card-shell-title-weight: 650;
+  --card-shell-title-weight: var(--weight-semibold);
   --card-shell-title-color: var(--white);
   --card-shell-subtitle-size: var(--text-2xs);
   --card-shell-subtitle-color: var(--muted);
-  --card-shell-label-size: var(--text-3xs);
-  --card-shell-label-color: var(--subtle);
+  --card-shell-label-size: var(--label-size);
+  --card-shell-label-color: var(--label-color);
   --card-shell-value-size: var(--text-xs);
   --card-shell-value-color: var(--white);
   --card-shell-text-color: var(--white);
@@ -299,11 +309,13 @@
   --card-shell-hover-border: color-mix(in srgb, var(--cyan) 26%, var(--border));
   --card-shell-hover-bg: color-mix(in srgb, var(--surface) 86%, transparent);
   --card-shell-focus-ring: 0 0 0 2px color-mix(in srgb, var(--cyan) 42%, transparent);
-  /* The identity icon a card may carry in its header. */
-  --card-shell-icon-size: 30px;
-  --card-shell-icon-color: var(--cyan);
-  --card-shell-icon-bg: color-mix(in srgb, var(--cyan) 10%, var(--surface));
-  --card-shell-icon-border: color-mix(in srgb, var(--cyan) 18%, transparent);
+  /* The identity icon a card may carry in its header: the icon takes the muted
+     text role and no tile of its own — in a list of same-type records a tinted
+     box per card is decoration, not information. */
+  --card-shell-icon-size: 22px;
+  --card-shell-icon-color: var(--muted);
+  --card-shell-icon-bg: transparent;
+  --card-shell-icon-border: transparent;
 
   /* ---- Responsive card galleries ----------------------------------------
      `--card-gallery-min` is the narrowest a card may be; a page may raise it in
@@ -330,7 +342,7 @@
   /* ---- Shared status badge (`components/badge.js`) --------------------- */
   --badge-font-size: var(--text-2xs);
   --badge-font-weight: var(--weight-semibold);
-  --badge-letter-spacing: 0.05em;
+  --badge-letter-spacing: 0.02em;
 
   /* ---- Shared page rhythm (every page) --------------------------------- */
   --page-header-gap: var(--space-4);

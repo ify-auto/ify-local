@@ -13,6 +13,7 @@
 
 import { el, button } from './ui.js';
 import { icon } from '../components/icon.js';
+import { afterExit } from './motion.js';
 
 /**
  * THE OPEN MODAL LAYERS, oldest first. The LAST entry is the topmost.
@@ -129,8 +130,16 @@ export function openModal(title, { wide = false, full = false, size = '', desc =
     const index = layers.findIndex((entry) => entry.id === id);
     if (index < 0) return;
     layers.splice(index, 1);
-    backdrop.remove();
     document.removeEventListener('keydown', onKey);
+
+    // THE LAYER IS GONE FROM THE STACK NOW, and it leaves the screen over one short breath. The bookkeeping
+    // is synchronous on purpose — the count, the layer beneath becoming interactive again and the focus
+    // going back are all settled before the animation starts, so nothing can act on a dialog that is on its
+    // way out. `.is-closing` also drops its pointer events, so a click during the exit lands on what is real.
+    // The class is applied defensively: a synthetic DOM (a unit test's stub) has no class list, and the
+    // bookkeeping above is what matters there. `afterExit` already removes the node at once in that case.
+    backdrop.classList?.add('is-closing');
+    afterExit(backdrop, () => backdrop.remove());
 
     // THE LAYER BENEATH COMES BACK, exactly as it was — interactive again, and announced again.
     const below = topLayer();

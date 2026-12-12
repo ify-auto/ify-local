@@ -35,6 +35,8 @@ export const SUITES = Object.freeze([
   { name: 'unit/session-cooldown', file: 'unit/session-cooldown.test.js', group: 'unit' },
   // THE PAYLOAD'S EGRESS: the next proxy is the component's choice, and a one-proxy client is refused.
   { name: 'unit/proxy-rotation', file: 'unit/proxy-rotation.test.js', group: 'unit' },
+  // THE SECTION'S MOTION: the shared entrance/stagger/flash/exit behaviour, without a browser.
+  { name: 'unit/motion', file: 'unit/motion.test.js', group: 'unit' },
   // THE SESSION'S EGRESS RELAY: what makes a rotation a swap instead of a relaunch (CONNECT, SOCKS5, auth).
   { name: 'unit/browser-relay', file: 'unit/browser-relay.test.js', group: 'unit' },
   // THE PAYLOAD'S OWN BUTTONS: `actions / ui / render` and `actions / ui / trigger`.
@@ -57,6 +59,7 @@ export const SUITES = Object.freeze([
   { name: 'unit/session-group-open', file: 'unit/session-group-open.test.js', group: 'unit' },
   // A START RETRIES ON A PROXY FAILURE — and never on a refusal by the site.
   { name: 'unit/session-proxy-retry', file: 'unit/session-proxy-retry.test.js', group: 'unit' },
+  { name: 'unit/session-egress-guard', file: 'unit/session-egress-guard.test.js', group: 'unit' },
   // THE cPanel'S CREATE DIALOG AND PARENT CARD, as source contracts (no Chrome).
   { name: 'unit/session-groups-page', file: 'unit/session-groups-page.test.js', group: 'unit' },
   { name: 'unit/mail-budget', file: 'unit/mail-budget.test.js', group: 'unit' },

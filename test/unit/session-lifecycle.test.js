@@ -307,16 +307,23 @@ check(runtimeG.unsets === 0, 'and not removed yet', String(runtimeG.unsets));
 const restarted = await g.restart({ reason: 'proxy_changed' });
 check(restarted.ok === true && restarted.restarted === true, 'the restart succeeded', JSON.stringify(restarted).slice(0, 120));
 check(g.state === 'OPEN', 'and the session is OPEN again afterwards', g.state);
-check(runtimeG.unsets === 1, 'the old egress was removed (UNSET) before the new stream', String(runtimeG.unsets));
+/**
+ * A PROXY SESSION IS NEVER UNSET — not even on the way to a restart.
+ *
+ * The egress is the session's relay, and the relay is closed with the browser it belongs to; unsetting it first
+ * would move a live browser to DIRECT for no gain, which is exactly the "silently direct" state this client
+ * must never produce. What makes the new stream dial the new proxy is the APPLY that follows the stop.
+ */
+check(runtimeG.unsets === 0, 'the egress was NOT unset: a proxy session is never turned direct', String(runtimeG.unsets));
 check(runtimeG.sets === 2, 'and the proxy was applied again (SET)', String(runtimeG.sets));
 check(runtimeG.closes === 1, 'the old stream was closed exactly once', String(runtimeG.closes));
 
 // ------------------------------------------------------------------ [9] SET / UNSET
-section(9, 'a stop removes the proxy from Chrome, and does not fail the stop when it cannot');
+section(9, 'a stop never turns a proxy session direct, and a clear that would fail cannot fail it');
 
 const before = runtimeG.unsets;
 await g.stop();
-check(runtimeG.unsets === before + 1, 'the stop sent one UNSET', String(runtimeG.unsets));
+check(runtimeG.unsets === before, 'the stop sent NO UNSET: the session still has its proxy', String(runtimeG.unsets));
 check(runtimeG.closes === 2, 'and closed the stream', String(runtimeG.closes));
 
 const stubborn = fakeRuntime({ clearFails: true });
@@ -324,8 +331,9 @@ const h = make({ id: 'SESSION-TEST0008', runtime: stubborn });
 h.selectProxy(first.proxy.id);
 await h.start();
 const stoppedAnyway = await h.stop();
-check(stoppedAnyway.ok === true, 'a stop succeeds even when Chrome refuses the UNSET', JSON.stringify(stoppedAnyway));
+check(stoppedAnyway.ok === true, 'a stop succeeds even where a clear would have failed', JSON.stringify(stoppedAnyway));
 check(h.state === 'STOP', 'and the session is STOP regardless', h.state);
+check(stubborn.unsets === 0, 'because no clear is attempted for a session that still has a proxy', String(stubborn.unsets));
 
 // ------------------------------------------------------------------ [10] the observer
 section(10, 'the observer announces, forgets, and survives a broken listener');

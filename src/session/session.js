@@ -464,6 +464,26 @@ export class AutomationSession {
   }
 
   /**
+   * RESTORES THE RECORDED SELECTION WHEN A SESSION IS REBUILT FROM ITS ROW — and reserves nothing.
+   *
+   * `selectProxy` reserves, and it REFUSES a proxy that no longer resolves. A session rebuilt after a restart
+   * must still be the session the operator configured, even when the row it named has been deleted: keeping the
+   * id is what makes the next start REFUSE by name (`proxy_unresolved`) instead of quietly dialling direct — and
+   * it is what lets the operator point the session at another proxy and start it.
+   *
+   * Nothing is reserved here because there is nothing to reserve (the record is gone), and nothing is consumed
+   * beyond the id itself: the row's own usage history is restored by the caller.
+   */
+  restoreProxy(proxyId) {
+    const wanted = typeof proxyId === 'string' && proxyId.trim() ? proxyId.trim() : null;
+    if (!wanted) return refusal(SESSION_ERRORS.proxy_not_found, 'that proxy is not configured');
+    this.#proxyId = wanted;
+    if (!this.#consumedProxyIds.includes(wanted)) this.#consumedProxyIds.push(wanted);
+    this.#touch();
+    return { ok: true, sessionId: this.id, proxyId: this.#proxyId, restored: true };
+  }
+
+  /**
    * THE PROXY ROW, for the operator's clipboard: `host:port:user:pass`.
    *
    * THIS IS THE ONLY PLACE A PROXY PASSWORD LEAVES THE CLIENT, and it leaves for exactly one destination:
@@ -662,6 +682,30 @@ export class AutomationSession {
         if (applied.ok !== true) {
           const failure = { error: applied.error, message: applied.message };
           remember(failure);
+          /**
+           * A SELECTION THAT CANNOT BE RESOLVED IS NOT AN EGRESS FAILURE.
+           *
+           * The retry below exists for a proxy that could not CARRY a connection; it releases that proxy and
+           * picks another one. Here there is nothing to release and nothing to blame — the session's own
+           * `proxyId` no longer resolves — so rotating would silently move the session to a different address,
+           * which is a decision the operator did not make. The launch is refused by name instead, and the
+           * session stays exactly as it was so the fault can be fixed and started again.
+           */
+          if (applied.reason === 'proxy_unresolved') {
+            this.#log.problem('session', {
+              step: 'start-refused-egress',
+              sessionId: this.id,
+              proxyId: applied.proxyId ?? this.#proxyId,
+              reason: applied.reason
+            });
+            return {
+              ...this.#fail({ error: applied.error, message: applied.message }, { state: previousState }),
+              attempt,
+              retried,
+              proxyId: this.#proxyId,
+              reason: applied.reason
+            };
+          }
           const next = await this.#retryWithAnotherProxy({ failure, retriesLeft });
           if (next.ok !== true) {
             const reported = next.error === 'no_available_proxy' ? next : original;
@@ -972,9 +1016,19 @@ export class AutomationSession {
 
     const applied = await this.#runtime.applyProxy({ force: true });
     if (applied.ok !== true) {
+      /**
+       * THE RUNTIME'S REFUSAL TRAVELS WHOLE — the code, the reason and the proxy it is about. `reason` is what
+       * the start path reads to tell "this egress could not carry a connection" (retry another proxy) from
+       * "this session's proxy no longer exists" (refuse the launch; rotating would move the session somewhere
+       * the operator never chose).
+       */
       return refusal(
         applied.error ?? SESSION_ERRORS.proxy_unavailable,
-        applied.message ?? 'the proxy could not be applied in Chrome'
+        applied.message ?? 'the proxy could not be applied in Chrome',
+        {
+          ...(applied.reason ? { reason: applied.reason } : {}),
+          ...(applied.proxyId ? { proxyId: applied.proxyId } : {})
+        }
       );
     }
     /**
@@ -1004,6 +1058,15 @@ export class AutomationSession {
   /** Removes the applied proxy from Chrome (UNSET). Live when the browser is up. */
   async #clearProxy() {
     if (this.#appliedProxyId === null) return { ok: true, applied: null, unchanged: true };
+    /**
+     * A SESSION THAT STILL HAS A PROXY IS NEVER MOVED TO DIRECT BY A SIDE EFFECT.
+     *
+     * This runs from the stop path, and the relay is closed with the browser a few lines later — so there is
+     * nothing to unset and nothing to gain. What there IS to lose is the invariant: a clear that reaches
+     * `setEgress(key, null)` turns a proxy session into a direct one, and a stop that raced a relaunch would
+     * leave a browser dialling out of this machine while its card still named a proxy.
+     */
+    if (this.#proxyId) return { ok: true, applied: this.#appliedProxyId, kept: true };
     const cleared = await this.#runtime.clearProxy();
     if (cleared.ok !== true) {
       return refusal(

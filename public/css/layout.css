@@ -407,6 +407,8 @@
 
 /* ---------------------------------------------------------------- login */
 
+/* The sign-in screen is the application's front door: one flat surface, one
+   panel, no wash behind it. */
 .login-screen {
   min-height: 100vh;
   height: 100vh;
@@ -414,47 +416,47 @@
   place-items: center;
   padding: var(--space-6);
   overflow-y: auto;
-  background:
-    radial-gradient(
-      1200px 600px at 50% -10%,
-      color-mix(in srgb, var(--accent) 8%, transparent),
-      transparent 60%
-    ),
-    var(--black);
+  background: var(--black);
 }
 
 .login-card {
   width: 100%;
-  max-width: 400px;
+  max-width: 420px;
   background: var(--dark);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
+  border: var(--hairline);
+  border-radius: var(--radius-lg);
   padding: var(--space-8);
-  box-shadow: var(--shadow);
 }
 
+/* The lockup sits on the form's own left edge, so the mark, the wordmark, the
+   title and the first field share one axis. */
 .login-head {
-  text-align: center;
-  margin-bottom: var(--space-6);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-8);
+  text-align: left;
 }
 
 .login-head .brand-mark {
-  width: 44px;
-  height: 44px;
-  margin: 0 auto var(--space-3);
+  width: 32px;
+  height: 32px;
+  margin: 0;
 }
 
-/* The same shipped IFY logo tile the shell uses, one size up and centred above the wordmark. */
+/* The same shipped IFY logo tile the shell uses. */
 .login-head .brand-logo {
   display: block;
-  width: 44px;
-  height: 44px;
-  margin: 0 auto var(--space-3);
+  width: 32px;
+  height: 32px;
+  flex: none;
+  margin: 0;
 }
 
 .login-title {
-  font-size: var(--text-lg);
-  font-weight: 650;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
 }
 
 .login-sub {

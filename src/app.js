@@ -32,6 +32,7 @@ import { createPayloadPipeline } from './payload/pipeline.js';
 import { createPayloadStore } from './payload/store.js';
 import { createUpdateSocket } from './payload/updates.js';
 import { matchPage, pagesWithTargets } from './payload/pages.js';
+import { publicStatus } from './payload/state.js';
 import { createDataController } from './data/index.js';
 import { createDataScope } from './data/scope.js';
 import * as mediaFiles from './media/files.js';
@@ -323,6 +324,28 @@ export function createApplication({
       if (payloadAccess().ok !== true) return Promise.resolve(unauthorizedPayload());
       const pipeline = activePipeline();
       return pipeline ? pipeline.refresh() : Promise.resolve(noPayload());
+    },
+    /**
+     * THE USER-FACING DOCUMENT: the pipeline's curated status, through the same authorization gate.
+     *
+     * `status()` above is the internal one — it names the payload id, the verifying key and the verifier's own
+     * sentences, which is what the log and the decisions need and what a browser must never receive. This is the
+     * only payload document a route answers with.
+     */
+    publicStatus: () => {
+      if (payloadAccess().ok !== true) {
+        return publicStatus({
+          version: null,
+          ready: false,
+          blocked: 'unauthorized',
+          reason: unauthorizedPayload().message,
+          stream: { state: upstreamStream?.state ?? 'idle' }
+        });
+      }
+      const pipeline = activePipeline();
+      const base = pipeline ? pipeline.publicStatus() : publicStatus({ blocked: 'no_payload', ready: false });
+      // The CONNECTION is the process's, not a payload's (see `status()`).
+      return { ...base, listening: upstreamStream?.state === 'open' || base.listening === true };
     },
     ensure: () => {
       if (payloadAccess().ok !== true) return Promise.resolve(unauthorizedPayload());

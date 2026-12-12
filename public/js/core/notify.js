@@ -7,11 +7,16 @@
  */
 
 import { el } from './ui.js';
+import { afterExit } from './motion.js';
 
 const LIFETIME = 6000;
 
 /**
  * Shows a toast.
+ *
+ * IT LEAVES THE WAY IT ARRIVED — over one short transition instead of vanishing. The node is removed after
+ * the exit (or immediately when motion is reduced), and a second dismissal (the timer and a click) does
+ * nothing at all, so a toast cannot be removed twice.
  *
  * @param {string} title - what happened.
  * @param {string} [message] - the detail, if there is one.
@@ -28,11 +33,17 @@ export function toast(title, message = '', kind = 'info') {
     message ? el('div', { class: 'toast-msg', text: message }) : null
   );
 
-  const timer = setTimeout(() => node.remove(), LIFETIME);
-  node.addEventListener('click', () => {
+  let leaving = false;
+  const dismiss = () => {
+    if (leaving) return;
+    leaving = true;
     clearTimeout(timer);
-    node.remove();
-  });
+    node.classList?.add('is-leaving');
+    afterExit(node, () => node.remove());
+  };
+
+  const timer = setTimeout(dismiss, LIFETIME);
+  node.addEventListener('click', dismiss);
 
   root.append(node);
 }

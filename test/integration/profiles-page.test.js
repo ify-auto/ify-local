@@ -82,6 +82,11 @@ const chrome = spawn(
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
+    // THE WINDOW IS NOT ALWAYS IN FRONT: without these, Chrome treats an occluded window as hidden — no
+    // animation frames, throttled timers — and a paint or an exit this suite is waiting for never happens.
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
     `--remote-debugging-port=${DEBUG_PORT}`,
     'about:blank'
   ],

@@ -803,10 +803,14 @@ try {
     const width = Math.round(modal.getBoundingClientRect().width);
     const variant = [...modal.classList].join(' ');
     first.close();
+    // A CLOSED LAYER LEAVES OVER ONE EXIT (core/motion.js#afterExit), so the next dialog is opened — and the
+    // final count taken — after that breath rather than in the same frame as the click.
+    await new Promise((r) => setTimeout(r, 600));
     const answered = confirmModal('Delete it?', 'Nothing else is affected.', {});
     const confirmWidth = Math.round(document.querySelector('#modal-root .modal').getBoundingClientRect().width);
     document.querySelector('#modal-root .modal-actions .btn')?.click();
     const done = await answered;
+    await new Promise((r) => setTimeout(r, 600));
     return { width: width, variant: variant, confirmWidth: confirmWidth, done: done, left: document.querySelectorAll('#modal-root .modal').length };
   })()`, true);
 

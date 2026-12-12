@@ -321,7 +321,9 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
   server.get('/api/status', async (req, res, next) => {
     try {
       const account = await app.auth.status();
-      const payload = app.payloads.status();
+      // THE SHELL GETS THE CURATED DOCUMENT TOO: `/api/status` is a user-facing route, so the payload arrives in
+      // the same restricted shape as `GET /api/payloads` — installed, active version, readiness, a safe sentence.
+      const payload = app.payloads.publicStatus();
       const sessions = app.sessions.status();
       const proxy = app.proxy.list();
       const agency = app.agency.oauth();
@@ -445,18 +447,44 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
   });
 
   // ---- payload metadata -------------------------------------------------------
+  /**
+   * THE PAYLOAD AS A SURFACE MAY SEE IT.
+   *
+   * The payload is a restricted built-in component: this route answers its OPERATIONAL state (installed, active
+   * version, ready, verified, an announced update, the stage of a running one, a safe error) and nothing else.
+   * There is no inventory, no script name, no hash, no signing key and no manifest in the document — the store's
+   * per-version rows exist for the runtime, not for a browser — and no route on this server serves payload
+   * content of any kind.
+   */
   server.get('/api/payloads', (req, res, next) => {
     try {
-      res.json({ ok: true, payloads: app.payloads.versions(), status: app.payloads.status() });
+      res.json({ ok: true, payload: app.payloads.publicStatus() });
     } catch (error) {
       next(error);
     }
   });
 
+  /**
+   * ASKS THE COMPONENT TO CHECK FOR AN UPDATE — the page's one action.
+   *
+   * The work is the pipeline's own (fetch, verify, commit, activate, retain); this route only reports how it
+   * ended. `result` is reduced to what a surface may read: whether it worked, the version now active, whether
+   * anything changed, and a machine code + safe sentence on failure. The internal result still carries the
+   * verifying key, and it stays inside this process.
+   */
   server.post('/api/payloads/refresh', async (req, res, next) => {
     try {
       const result = await app.payloads.refresh({ reason: 'request' });
-      res.json({ ok: result.ok === true, result, status: app.payloads.status() });
+      res.json({
+        ok: result.ok === true,
+        result: {
+          ok: result.ok === true,
+          version: result.ok === true ? result.version ?? null : null,
+          unchanged: result.unchanged === true,
+          error: result.ok === true ? null : result.error ?? 'payload_refresh_failed'
+        },
+        payload: app.payloads.publicStatus()
+      });
     } catch (error) {
       next(error);
     }

@@ -48,7 +48,9 @@ import {
   markIntegrity,
   markPendingUpdate,
   markRefused,
+  markStage,
   markVerified,
+  publicStatus,
   withStream
 } from './state.js';
 import {
@@ -374,8 +376,25 @@ export function createPayloadPipeline({
     const myController = new AbortController();
     controller = myController;
 
+    /**
+     * THE STAGE, RECORDED WHERE IT IS REACHED.
+     *
+     * A surface may say what the component is doing while it does it, and the only honest source for that is the
+     * pipeline itself: each call below sits at the step it names, after that step has really begun. Nothing here
+     * advances on a timer, and the stage is cleared when the attempt ends — however it ends.
+     */
+    const noteStage = (stage) => {
+      if (!isAllowed()) return;
+      try {
+        writeState(markStage(state(), stage));
+      } catch {
+        // A stage is informational: failing to record one never fails the update.
+      }
+    };
+
     inFlight = (async () => {
       try {
+        noteStage('downloading');
         const fetched = await fetchPayload(myController);
         if (!isAllowed()) return unauthorized();
         if (!fetched.ok) {
@@ -388,12 +407,14 @@ export function createPayloadPipeline({
         // Before anything is written: a superseded result is discarded whole.
         if (myGeneration !== generation) return superseded();
 
+        noteStage('verifying');
         const verified = verify(fetched.payload);
         if (!verified.ok) return fail(verified);
 
         if (!isAllowed()) return unauthorized();
         if (myGeneration !== generation) return superseded();
 
+        noteStage('activating');
         const committed = commit(fetched.payload);
         if (!committed.ok) return fail(committed);
 
@@ -408,11 +429,21 @@ export function createPayloadPipeline({
           const activated = markVerified(current, { version: verified.version, keyId: verified.keyId, at: iso() });
           writeState(latestChange ? markPendingUpdate(activated, latestChange, iso()) : activated);
           store.noteKey(id, verified.version, verified.keyId, iso());
+          store.retain(id, verified.version);
+          noteStage('completing');
           return superseded();
         }
 
         writeState(markVerified(current, { version: verified.version, keyId: verified.keyId, at: iso() }));
         store.noteKey(id, verified.version, verified.keyId, iso());
+        // THE REFERENCE IS IN PLACE, so this is the first moment an older version is provably unneeded: the gate
+        // now resolves the new one. Cleanup can fail without failing the update — the next attempt retries it.
+        try {
+          store.retain(id, verified.version);
+        } catch (error) {
+          log.warn('payload', { step: 'retain-failed', version: verified.version, message: String(error?.message ?? error).slice(0, 160) });
+        }
+        noteStage('completing');
         log.info('payload', {
           step: 'activated',
           version: verified.version,
@@ -435,6 +466,7 @@ export function createPayloadPipeline({
       } finally {
         if (controller === myController) controller = null;
         inFlight = null;
+        noteStage(null);
       }
     })();
 
@@ -487,24 +519,35 @@ export function createPayloadPipeline({
     return after.ready ? { ok: true, version: after.version, fetched: true } : { ok: false, ...after };
   };
 
+  /**
+   * The non-secret payload status a surface may show: the INTERNAL document (log, tests, decisions).
+   *
+   * A surface reads `publicStatus()` instead. This one still names the payload id, the verifying key and the
+   * verifier's own sentences — exactly what must not travel to a browser.
+   */
+  const status = () =>
+    isAllowed()
+      ? describe(state(), currentGate())
+      : {
+          payloadId: id,
+          version: null,
+          ready: false,
+          blocked: 'unauthorized',
+          reason: 'the local client is not authorized',
+          state: null
+        };
+
   return {
     id,
 
     /** The session gate: may a NEW session start on the stored payload? */
     gate: currentGate,
 
-    /** The non-secret payload status a surface may show. */
-    status: () =>
-      isAllowed()
-        ? describe(state(), currentGate())
-        : {
-            payloadId: id,
-            version: null,
-            ready: false,
-            blocked: 'unauthorized',
-            reason: 'the local client is not authorized',
-            state: null
-          },
+    /** The INTERNAL status, unchanged for every existing reader inside the client. */
+    status,
+
+    /** THE USER-FACING DOCUMENT: a curated view with no id, no key, no hash and no raw sentence in it. */
+    publicStatus: () => publicStatus(status()),
 
     /**
      * The ACTIVE VERIFIED payload record — the ONE way a consumer may obtain payload content.

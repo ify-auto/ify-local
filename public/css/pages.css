@@ -87,12 +87,11 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  background: var(--dark);
+  color: var(--label-color);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
   white-space: nowrap;
 }
 
@@ -389,19 +388,344 @@
   margin-left: var(--space-2);
 }
 
-/* ---------------------------------------------------------------- proxies paste */
+/* ------------------------------------------------------------------- proxies */
+/*
+ * THE EGRESS RACK, THE REGISTER, THE COMPOSER.
+ *
+ * The page is drawn the way an operator reads a pool: a RACK of slots (one per stored proxy, lit while a
+ * session is out through it), the REGISTER of records, and the COMPOSER that replaces the list. Three bands,
+ * one hairline each, in the order they are needed.
+ *
+ * NOTHING HERE IS A DASHBOARD TILE. The pool is one instrument line and one strip of marks; a record is a
+ * dense row on the shared shell; the composer is two columns. The only colour that is not a status is the
+ * accent on a slot that is carrying traffic.
+ */
+
+/* ---- the rack ------------------------------------------------------------ */
+
+.rack-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.rack-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+/*
+ * THE INSTRUMENT LINE: four counts, the figure first and its word after. No tile, no border, no card — the
+ * pool is one object, and its numbers are read as one sentence.
+ */
+.pool-tally {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-5);
+}
+
+.tally {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.tally-value {
+  color: var(--white);
+  font-family: var(--font-mono);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.tally-label {
+  color: var(--text-subtle);
+  font-size: var(--text-2xs);
+}
+
+/*
+ * THE SLOTS. One per stored proxy, in the pool's own order, in as many columns as the panel lays out and — through
+ * the shared gallery — three ROWS to a page. The grid is start-aligned so a short page keeps its marks on the left.
+ */
+.rack {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 22px);
+  justify-content: start;
+  align-items: start;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rack-slot {
+  display: block;
+  width: 22px;
+  height: 52px;
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--idle) 8%, transparent);
+  transition:
+    background-color var(--fast) var(--ease),
+    border-color var(--fast) var(--ease);
+}
+
+/* LIT: a running session is out through this egress right now. */
+.rack-slot.is-in-use {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+/* DIM: stored, but switched off — never removed, so it keeps its slot. */
+.rack-slot.is-disabled {
+  border-color: var(--disabled-line);
+  background: var(--disabled-soft);
+}
+
+/*
+ * THE DEFAULT IS A SELECTION, NOT ACTIVITY: it is marked in the text colour, so it can never be mistaken for a
+ * slot that is carrying traffic.
+ */
+.rack-slot.is-default {
+  box-shadow: inset 0 -3px 0 0 var(--white);
+}
+
+/* The shared pager, under the strip and never inside it. Nothing to page: no space taken. */
+.rack-pager {
+  display: flex;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.rack-pager:empty {
+  display: none;
+}
+
+/*
+ * The strip and its key read as one line: the pool on the left, what the marks mean on the right.
+ *
+ * TWO COLUMNS, NOT A FLEX ROW: the strip's width must not depend on the length of the pager inside it, or the grid
+ * would re-flow to a different number of columns when a page's footer changed — and three rows would stop being
+ * three rows. The key column sizes itself; the strip takes everything else, at every page.
+ */
+.rack-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-3) var(--space-6);
+}
+
+/* Below the width where a key still fits beside the pool, the two stack. */
+@media (max-width: 760px) {
+  .rack-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rack-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.rack-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+}
+
+.rack-key-mark {
+  display: block;
+  width: 10px;
+  height: 14px;
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--idle) 8%, transparent);
+}
+
+.rack-key.is-in-use .rack-key-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.rack-key.is-disabled .rack-key-mark {
+  border-color: var(--disabled-line);
+  background: var(--disabled-soft);
+}
+
+.rack-key.is-default .rack-key-mark {
+  box-shadow: inset 0 -2px 0 0 var(--white);
+}
+
+/* What the rack does NOT claim is said once, in the panel's own description. Nothing else to read down here. */
+
+/*
+ * THE SCHEMES PRESENT — read off the records, never assumed. A chip is a word and a count in mono with no
+ * fill: the distribution of the pool, stated rather than charted.
+ */
+.rack-schemes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scheme-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 2px var(--space-2);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.scheme-name {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+}
+
+.scheme-count {
+  color: var(--white);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the register -------------------------------------------------------- */
+
+/*
+ * ONE COLUMN, ALWAYS: a proxy is an endpoint with an address and an owner, so the pool is read down a column
+ * the way an address list is. The gallery still measures the columns it got and paginates by them.
+ */
+.card-gallery.proxy-gallery {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/*
+ * THE ROW, ON A WIDE WINDOW: the shared shell's four regions sit side by side — identity, state, the two
+ * facts, the actions. The shell's footer divider is dropped, because a row's actions are not a second storey.
+ */
+@media (min-width: 1240px) {
+  .card-shell.proxy-card {
+    display: grid;
+    /* FIXED FACTS, FLUID IDENTITY: the state, the facts and the actions are the same width on every row, so
+       the register reads as columns. Only the identity column grows with the window. */
+    grid-template-columns: minmax(0, 1fr) 152px 244px 168px;
+    grid-template-areas: 'head badges body foot';
+    align-items: center;
+    column-gap: var(--space-4);
+  }
+
+  .card-shell.proxy-card > .card-shell-head {
+    grid-area: head;
+  }
+
+  .card-shell.proxy-card > .card-shell-badges {
+    grid-area: badges;
+    /* The two badges are one line on every row: a wrapped default would make one row taller than the rest. */
+    flex-wrap: nowrap;
+  }
+
+  .card-shell.proxy-card > .card-shell-body {
+    grid-area: body;
+  }
+
+  .card-shell.proxy-card > .card-shell-foot {
+    grid-area: foot;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .card-shell.proxy-card > .card-shell-body .card-field {
+    padding: 0;
+    border-bottom: 0;
+  }
+}
+
+/* A row carrying traffic carries a hairline of the accent down its edge — the rack's mark, in the list. */
+.card-shell.proxy-card[data-state='in-use'] {
+  box-shadow: inset 2px 0 0 0 var(--accent-line);
+}
+
+.card-shell.proxy-card[data-state='in-use']:hover,
+.card-shell.proxy-card[data-state='in-use']:focus-within {
+  box-shadow:
+    inset 2px 0 0 0 var(--accent),
+    var(--card-shell-focus-ring);
+}
+
+/* ---- the composer -------------------------------------------------------- */
+
+/*
+ * TWO COLUMNS: the shape and the lines on the left, what is about to happen on the right. The refusal list and
+ * the footnote run under both, because a line number deserves the full width.
+ */
+.proxy-composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+/* The lede runs across both columns: what is stored now, before the paste that replaces it. */
+.proxy-composer > .field-hint {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 900px) {
+  .proxy-composer {
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
+    align-items: start;
+    column-gap: var(--space-8);
+  }
+}
+
+.composer-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.composer-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* The commit sits directly under the lines it commits, with its own report beneath it. */
+.composer-commit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
 /*
  * THE PASTED LIST, and the lines a refusal names.
  *
- * The textarea is the page's one input, so it gets room, a monospace face (a proxy line is machine text)
- * and the shared focus ring. The problem list is a real list: every refusal is ONE line, numbered by the
- * line it came from, so an operator can fix the paste instead of guessing at it.
+ * The textarea is the page's one input, so it gets room and a monospace face (a proxy line is machine text).
+ * The problem list is a real list: every refusal is ONE line, numbered by the line it came from, so an
+ * operator can fix the paste instead of guessing at it.
  */
-
 .proxy-paste {
   display: block;
   width: 100%;
-  min-height: calc(var(--control-h) * 6);
+  min-height: calc(var(--control-h) * 4);
   padding: var(--space-3);
   border-radius: var(--radius-md);
   border: var(--border-width) solid var(--border);
@@ -441,7 +765,236 @@
   margin-top: var(--space-1);
 }
 
-/* ------------------------------------------- date & time picker (type: "datetime")
+/* --------------------------------------------------------------------- payload */
+/*
+ * THE SEALED MODULE — a restricted built-in component, drawn the way a sealed part is drawn.
+ *
+ * One panel, two bands. The SEAL is the page's one bright element: a rounded plate whose glyph and tone are the
+ * component's condition (ready, updating, attention, absent) and nothing else. Beside it the component names
+ * itself in two lines; under the hairline, four facts are labelled once each; under that, the update band carries
+ * the four stages of a real update or the availability line, and the page's one action.
+ *
+ * NOTHING ON THIS PAGE IS A LIST. There is no inventory, no version history and no script table — this component
+ * is installed, verified and kept current, and those are states, not records.
+ */
+
+.payload-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* ---- the seal + the facts ---- */
+
+.payload-seal-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4) var(--space-5);
+}
+
+/* Below the width where the facts fit beside the seal, they take the full row under it. */
+@media (min-width: 900px) {
+  .payload-seal-row {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.05fr);
+  }
+}
+
+/*
+ * THE SEAL. A plate, not a tile: one hairline border, a thin inner ring, and the accent only when the component is
+ * actually ready to run. The glyph is the shared icon at one size — no second icon set, no glow, no pulse.
+ */
+.payload-seal {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--muted);
+}
+
+.payload-seal-glyph {
+  display: grid;
+  place-items: center;
+}
+
+.payload-seal-glyph svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.6;
+}
+
+.payload-seal.is-success {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.payload-seal.is-warning {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.payload-seal.is-error {
+  border-color: var(--error-line);
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.payload-identity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.payload-name {
+  margin: 0;
+  color: var(--white);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.payload-kind {
+  margin: 0;
+  color: var(--text-subtle);
+  font-size: var(--text-2xs);
+}
+
+.payload-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* The sentence beside the badge: one line, wrapping rather than truncating, and never the only signal. */
+.payload-state-line {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+/* THE FACTS: label over value, one cell each, separated by hairlines rather than borders. */
+.payload-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-4);
+  margin: 0;
+  min-width: 0;
+}
+
+.payload-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+.payload-fact:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+.payload-fact-label {
+  color: var(--label-color);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+}
+
+.payload-fact-value {
+  margin: 0;
+  color: var(--white);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.payload-fact-none {
+  color: var(--text-subtle);
+}
+
+/* ---- the update band ---- */
+
+.payload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+  padding-top: var(--space-3);
+  border-top: var(--border-width) solid var(--border);
+}
+
+/* Idle: one sentence and when it was checked. Nothing to animate, so nothing moves. */
+.stage-track.is-idle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.stage-summary {
+  color: var(--white);
+  font-size: var(--text-sm);
+}
+
+.stage-meta {
+  color: var(--text-subtle);
+  font-size: var(--text-2xs);
+}
+
+/*
+ * RUNNING: four steps on one line, in the order the pipeline reaches them. A step is a mark and a word; the mark
+ * is filled only for a stage that really happened, never for one that is merely next.
+ */
+.stage-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+
+.stage {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-subtle);
+  font-size: var(--text-2xs);
+}
+
+.stage-mark {
+  width: 7px;
+  height: 7px;
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-circle);
+  background: transparent;
+}
+
+.stage.is-done {
+  color: var(--text-muted);
+}
+
+.stage.is-done .stage-mark {
+  border-color: var(--accent-line);
+  background: var(--accent);
+}
+
+.stage.is-current {
+  color: var(--white);
+}
+
+.stage.is-current .stage-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
  *
  * ONE control for the declarations whose type is `datetime`: a month calendar, the selected days, and each
  * day's own TIME SELECTOR (an hour grid beside a minute grid - nothing is typed).
@@ -893,14 +1446,540 @@
   gap: var(--space-2);
 }
 
-/* ---- Account (OAuth tab): the setup stages, the audience and its activity --------------------- */
 
-.stage-list {
+/* =============================================================== Account — the authorization dossier
+ *
+ * This page is the ONE surface in the panel that is not a collection of records: it is the record of a single
+ * authorization. Its composition is therefore a document — a chain of trust, ledger rows, a roster — and not
+ * a dashboard grid. Everything below is scoped to the account page's own classes.
+ */
+
+/* ---- 1. The chain: this machine → main server → Google ---------------------------------------
+ *
+ * The page's one bright element. Three hops in the order the authorization travels; the hairline BETWEEN two
+ * hops turns accent only when BOTH ends are live, so the first break in the chain is visible at a glance
+ * without reading a word.
+ */
+
+.chain {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
   list-style: none;
-  margin: 0 0 var(--space-3);
+  background: var(--dark);
+  border: var(--hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.chain-node {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-4) var(--space-5);
+}
+
+/* THE CONNECTOR IS A BORDER, not an extra element: one hairline between hops, and it carries the state. */
+.chain-node + .chain-node {
+  border-left: var(--border-width) solid var(--border);
+}
+
+.chain-node.is-live + .chain-node.is-live {
+  border-left-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+}
+
+.chain-lamp {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  background: var(--idle);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--idle) 18%, transparent);
+}
+
+.chain-node.is-live .chain-lamp {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.chain-node.is-broken .chain-lamp {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px var(--warning-soft);
+}
+
+.chain-label {
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
+}
+
+.chain-value {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chain-sub {
+  grid-column: 2;
+  font-size: var(--text-3xs);
+  color: var(--text-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 1b. The dossier: the chain as a RAIL beside the record ---------------------------------
+ *
+ * The rail is what makes this page a document: the authorization is drawn down the left of its own facts,
+ * with the connector running between the lamps, so the air inside the rail is part of the drawing and not a
+ * gap left over. Below 921px the same markup becomes the horizontal chain again (see §6).
+ */
+
+.dossier {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--space-4);
+}
+
+.dossier > .chain {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+
+.dossier .chain-node {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  padding: var(--space-4) var(--space-5);
+}
+
+/* THE SPINE SEGMENT: from this hop's lamp, half a row past its own bottom — which lands exactly on the next
+   lamp, because the three rows are equal. It takes the tone of the hop it LEAVES, so a break in the chain is
+   drawn where it happens. */
+.dossier .chain-node:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--space-5) + 3px);
+  top: calc(50% + 8px);
+  bottom: calc(-50% - 8px);
+  width: var(--border-width);
+  background: var(--border);
+}
+
+.dossier .chain-node.is-live::after {
+  background: color-mix(in srgb, var(--accent) 58%, var(--border));
+}
+
+.dossier .chain-node.is-broken::after {
+  background: var(--warning-line);
+}
+
+/* Inside the rail there is no separator between hops: the SPINE is the connector, and a second line would cut
+   it. (The base rule draws a border between hops for the horizontal chain.) */
+.dossier .chain-node + .chain-node {
+  border-left: 0;
+}
+
+/* ---- 2. The ledger: a label on the left, the fact on the right, one hairline between ---------- */
+
+.ledger {
+  margin: 0;
   padding: 0;
   display: grid;
+}
+
+.ledger-row {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-4);
+  /* The tint on hover is pulled out to the panel's own padding, so a row reads as a row and not as a box. */
+  margin-inline: calc(var(--space-2) * -1);
+  padding: 10px var(--space-2);
+  border-top: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  transition: background var(--transition-fast);
+}
+
+.ledger-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.ledger-row:last-child {
+  padding-bottom: 0;
+}
+
+.ledger-row:hover {
+  background: color-mix(in srgb, var(--surface) 46%, transparent);
+}
+
+.ledger-label {
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
+}
+
+.ledger-value {
+  margin: 0;
+  justify-self: end;
+  min-width: 0;
+  text-align: right;
+  font-size: var(--text-sm);
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ledger-value .mono {
+  font-size: var(--text-xs);
+}
+
+/* ---- 3. The Google account plate: the identity first, its facts underneath -------------------- */
+
+.session-plate {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.session-identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-bottom: var(--space-3);
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+.session-email {
+  font-size: var(--text-base);
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.session-email.is-empty {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* ---- 4. Audience capacity: one measured band, never three tiles ------------------------------ */
+
+.capacity {
+  display: grid;
   gap: var(--space-2);
+  padding-bottom: var(--space-4);
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+
+.capacity-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.capacity-figure {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-medium);
+  line-height: 1.1;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.capacity-of {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.capacity-left {
+  margin-left: auto;
+  font-size: var(--text-2xs);
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.capacity-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--border) 72%, transparent);
+  overflow: hidden;
+}
+
+/* The fill is scaled, not resized: a width animation would lay out on every frame of the transition. */
+.capacity-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(var(--used, 0));
+  transform-origin: left center;
+  transition: transform var(--slow) var(--ease-out);
+}
+
+.capacity.is-unknown .capacity-fill {
+  background: var(--border-strong);
+}
+
+
+/* ---- 5. The audience: composer, roster, activity --------------------------------------------- */
+
+.audience {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* The fact/composer column beside the roster. One hairline between them is the workspace's own split: the
+   left half is what you DO to the audience, the right half is WHO is in it. */
+.audience-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-5);
+}
+
+.audience-aside {
+  display: grid;
+  align-content: start;
+  gap: var(--space-4);
+}
+
+/* The one small heading the page's inner blocks share (composer, roster, activity, results). */
+.block-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-strong);
+}
+
+/* ---- adding ---- */
+
+.composer {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.composer-head {
+  display: grid;
+  gap: 2px;
+}
+
+.composer-input {
+  min-height: calc(var(--control-h) * 2.2);
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-loose);
+  resize: vertical;
+}
+
+.composer-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ---- who is admitted ---- */
+
+.roster-block {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-left: var(--space-5);
+  border-left: var(--border-width) solid var(--border-subtle);
+}
+
+.roster-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.roster-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.roster-summary {
+  font-size: var(--text-3xs);
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.roster-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.roster-search {
+  display: flex;
+}
+
+.roster-search .input {
+  flex: 1 1 auto;
+  height: var(--control-h-sm);
+  font-size: var(--text-xs);
+}
+
+/* The rows reflow into columns on a wide panel — an address is short, and a roster of six reads better as a
+   grid than as six full-width lines. */
+.roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 1px var(--space-2);
+  max-height: 22rem;
+  overflow-y: auto;
+  /* The rows' own hover/selection tint must not be clipped by the scroller's edge. */
+  padding-inline: 1px;
+}
+
+/* ---- what changed ---- */
+
+.activity-block {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--border-subtle);
+}
+
+.activity-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.activity {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-row {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: var(--border-width) solid var(--border-subtle);
+  font-size: var(--text-xs);
+}
+
+.activity-row:first-child {
+  border-top: 0;
+}
+
+.activity-row.is-empty {
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 0;
+}
+
+.activity-when {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+}
+
+.activity-op {
+  color: var(--text-strong);
+}
+
+.activity-count {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the last operation's own result ---- */
+
+.results-block {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border);
+  border-left: var(--border-width-strong) solid var(--accent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 42%, transparent);
+}
+
+.results-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.outcome-list {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 11rem;
+  overflow-y: auto;
+}
+
+.outcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 2px 0;
+  font-size: var(--text-2xs);
+}
+
+.outcome-email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outcome-result {
+  color: var(--text-strong);
+  font-weight: var(--weight-medium);
+}
+
+.outcome-reason {
+  color: var(--text-muted);
+}
+
+.outcome-added .outcome-result,
+.outcome-removed .outcome-result {
+  color: var(--accent-strong);
+}
+
+.outcome-rejected .outcome-result,
+.outcome-failed .outcome-result {
+  color: var(--danger);
+}
+
+/* ---- the one-time setup's stages ------------------------------------------------------------- */
+
+.stage-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
 }
 
 .stage {
@@ -927,126 +2006,53 @@
   color: var(--text-strong);
 }
 
-.audience-block {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) 0;
-  border-top: var(--border-width) solid var(--border-subtle);
+/* ---- 6. Narrow windows: the rail becomes the horizontal chain again ------------------------- */
+
+@media (max-width: 920px) {
+  .dossier {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dossier > .chain {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: none;
+  }
+
+  .dossier .chain-node:not(:last-child)::after {
+    content: none;
+  }
+
+  .dossier .chain-node {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .dossier .chain-node + .chain-node {
+    border-left: var(--border-width) solid var(--border);
+    border-top: 0;
+  }
+
+  .dossier .chain-node.is-live + .chain-node.is-live {
+    border-left-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+  }
 }
 
-.audience-block:first-child {
-  border-top: 0;
-  padding-top: 0;
+@media (max-width: 1180px) {
+  .chain-node {
+    padding: var(--space-3) var(--space-4);
+  }
 }
 
-.audience-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  color: var(--text-strong);
+/* The audience workspace becomes one column: the aside on top, the roster under it, the log last. */
+@media (max-width: 920px) {
+  .audience-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .roster-block {
+    padding-left: 0;
+    padding-top: var(--space-4);
+    border-left: 0;
+    border-top: var(--border-width) solid var(--border-subtle);
+  }
 }
 
-.audience-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.audience-toolbar .input {
-  flex: 1 1 12rem;
-}
-
-.audience-list {
-  display: grid;
-  gap: var(--space-1);
-  max-height: 18rem;
-  overflow: auto;
-}
-
-.audience-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  border: var(--border-width) solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.audience-item.is-selected {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-}
-
-.audience-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
-.audience-result-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.outcome-list,
-.activity-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--space-1);
-}
-
-.outcome,
-.activity-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) 0;
-  font-size: var(--text-xs);
-}
-
-.outcome-email {
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.outcome-result {
-  color: var(--text-strong);
-  font-weight: var(--weight-medium);
-}
-
-.outcome-reason {
-  color: var(--text-muted);
-}
-
-.outcome-added .outcome-result,
-.outcome-removed .outcome-result {
-  color: var(--accent-strong);
-}
-
-.outcome-rejected .outcome-result,
-.outcome-failed .outcome-result {
-  color: var(--danger);
-}
-
-.activity-when {
-  min-width: 5rem;
-  color: var(--text-muted);
-}
-
-.activity-op {
-  flex: 1 1 auto;
-  color: var(--text-strong);
-}
-
-.activity-count {
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}

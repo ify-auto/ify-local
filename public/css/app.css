@@ -46,10 +46,10 @@
 }
 
 .topbar .brand-logo {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-md);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--white) 6%, transparent), 0 6px 16px -8px color-mix(in srgb, var(--accent) 50%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--white) 6%, transparent);
 }
 
 .topbar .brand-name {
@@ -98,16 +98,17 @@
   white-space: nowrap;
 }
 
+/* THE STATE LIGHT: one small dot, no halo. A ring around a dot is a glow, and
+   a glow means nothing here — the colour and the word beside it already say
+   which fact this is. */
 .status-pill .dot {
   width: 6px;
   height: 6px;
   background: var(--success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent);
 }
 
 .status-pill.offline .dot {
   background: var(--error);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 20%, transparent);
 }
 
 /* ---------------------------------------------------------------- sidebar */
@@ -118,66 +119,76 @@
   height: 100vh;
 }
 
+/* The rail is ONE flat navy surface, not a gradient fading into the page: the
+   depth in this application comes from surface steps and hairlines. */
 .sidebar {
   width: var(--rail-w);
   padding: var(--space-4) var(--space-3);
-  background: linear-gradient(180deg, color-mix(in srgb, var(--ify-navy) 35%, transparent) 0%, var(--dark) 42%);
+  background: var(--dark);
   border-right: var(--hairline);
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
+/* The label role: 24 above its own items, 8 below, sentence case. */
 .nav-section {
-  margin: var(--space-1) var(--space-3) var(--space-2);
-  font-size: 10px;
-  letter-spacing: 0.2em;
-  color: var(--subtle);
+  margin: var(--space-5) var(--space-3) var(--space-2);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
 }
 
 .nav-item {
-  height: 40px;
-  margin: 2px 0;
-  padding: 0 12px;
-  gap: 11px;
+  height: 36px;
+  margin: 0;
+  padding: 0 var(--space-3);
+  gap: 10px;
   border-radius: var(--radius-md);
   border: 1px solid transparent;
+  /* The 2px leading edge is reserved on EVERY row, so the active one does not
+     shift its label two pixels to the right. */
   border-left: 2px solid transparent;
-  font-size: 13.5px;
-  font-weight: 550;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   color: var(--muted);
 }
 
 .nav-item:hover {
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  border-color: var(--border);
+  background: var(--surface);
+  border-color: transparent;
   color: var(--text);
 }
 
+/* THE ACTIVE ROW is a surface step, a hairline and one 2px accent at the
+   leading edge — the same signal in every theme, not a gradient with a glow. */
 .nav-item.active {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent) 0%, color-mix(in srgb, var(--accent) 3%, transparent) 100%);
-  border-color: color-mix(in srgb, var(--cyan) 26%, transparent);
-  border-left-color: var(--cyan);
+  background: var(--surface);
+  border-color: var(--border);
+  border-left: 2px solid var(--accent);
   color: var(--white);
-  font-weight: 650;
+  font-weight: var(--weight-semibold);
 }
 
 .nav-item.active .nav-icon {
-  color: var(--cyan);
+  color: var(--accent);
 }
 
 .nav-icon {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
 }
 
 /* The runtime footer: a stacked card, because three facts do not fit on one line. */
+/* The runtime footer states three facts; its title is the label role, its
+   values are readouts, and none of them shouts. */
 .sidebar-foot {
   margin-top: auto;
-  padding: 12px;
+  padding: var(--space-3);
   display: grid;
-  gap: 4px;
-  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  gap: var(--space-1);
+  background: var(--surface);
   border: var(--hairline);
   border-radius: var(--radius-lg);
   font-size: var(--text-2xs);
@@ -189,11 +200,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--subtle);
-  font-weight: 650;
+  font-size: var(--label-size);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
+  font-weight: var(--label-weight);
 }
 
 .sidebar-foot span {
@@ -212,7 +222,7 @@
 
 .content {
   height: calc(100vh - var(--bar-h));
-  padding: 24px 28px 64px;
+  padding: var(--space-6) var(--space-8) var(--space-12);
   overflow-y: auto;
   overflow-x: hidden;
   scroll-behavior: smooth;
@@ -242,30 +252,36 @@
   margin-bottom: var(--space-5);
 }
 
+/* An EMPTY message slot is a promise, not a paragraph: the node exists so a
+   result can be written into it, and it takes no space until one is. */
+.state-msg:empty {
+  display: none;
+}
+
+/* THE EYEBROW IS A QUIET WORD, NOT A BADGE. It names the section the page
+   belongs to, one line above the title. It carried a tinted pill and 0.16em of
+   tracking; both are decoration, and the navigation already tells the operator
+   where they are. */
 .page-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 8px;
-  margin-bottom: 10px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--cyan) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--cyan) 22%, transparent);
-  font-size: 10px;
-  letter-spacing: 0.16em;
-  color: var(--cyan);
+  margin-bottom: 6px;
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
 }
 
 .page-title {
-  font-size: 26px;
-  line-height: 1.15;
-  letter-spacing: -0.02em;
+  font-size: var(--text-2xl);
+  line-height: var(--leading-tight);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
 }
 
 .page-desc {
-  margin-top: 6px;
+  margin-top: var(--space-2);
   max-width: 62ch;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
   color: var(--muted);
 }
 
@@ -277,25 +293,23 @@
 
 /* ============================================================== surfaces */
 
-/* A panel is the panel's card: a header with a subject, a body, an optional footer. */
+/* A panel is one flat surface with a hairline: on a dark screen the depth comes
+   from the surface step, never from a sheen or a coloured wash behind the
+   content. */
 .panel {
   position: relative;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--white) 2.2%, transparent) 0%, color-mix(in srgb, var(--white) 0%, transparent) 120px),
-    var(--dark);
+  background: var(--dark);
   border: var(--hairline);
   border-radius: var(--card-radius);
-  box-shadow: var(--lift);
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
+/* The panel that carries the LIVE subject: the same surface, with one 2px
+   accent rule along its top edge. A rule is a marker; a radial wash is a mood. */
 .panel.accent {
-  border-color: color-mix(in srgb, var(--cyan) 24%, var(--border));
-  background:
-    radial-gradient(120% 100% at 0% 0%, var(--accent-soft) 0%, color-mix(in srgb, var(--accent) 0%, transparent) 55%),
-    var(--dark);
+  box-shadow: inset 0 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .panel-head {
@@ -303,7 +317,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: 14px var(--card-pad) 12px;
+  padding: var(--space-4) var(--panel-pad) var(--space-3);
   border-bottom: var(--hairline);
 }
 
@@ -312,16 +326,16 @@
 }
 
 .panel-title {
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: -0.005em;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0;
   color: var(--white);
 }
 
 .panel-desc {
-  margin-top: 3px;
-  font-size: 11.5px;
-  line-height: 1.45;
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
   color: var(--muted);
 }
 
@@ -334,7 +348,7 @@
 }
 
 .panel-content {
-  padding: 14px 18px 18px;
+  padding: var(--space-4) var(--panel-pad) var(--panel-pad);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -354,34 +368,37 @@
 .metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .metric {
-  padding: 14px 16px;
+  padding: var(--space-4);
   background: var(--dark);
   border: var(--hairline);
   border-radius: var(--radius-lg);
-  box-shadow: var(--lift);
   min-width: 0;
 }
 
+/* The caption is the label role; the figure is the loudest thing in the tile
+   and the only large number on the page. */
 .metric-label {
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--subtle);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
 }
 
 .metric-value {
-  margin-top: 6px;
+  /* A figure and a word share one baseline: the box reserves the figure's
+     height, and a word sits down onto that baseline instead of floating. */
+  margin-top: var(--space-1);
+  min-height: 26px;
   font-family: inherit;
   font-variant-numeric: tabular-nums;
-  font-size: 24px;
-  font-weight: 700;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-medium);
   line-height: 1.1;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
   color: var(--white);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -389,7 +406,7 @@
 }
 
 .metric-value.accent {
-  color: var(--cyan);
+  color: var(--accent);
 }
 
 .metric-value.alert {
@@ -397,12 +414,33 @@
 }
 
 .metric-sub {
-  margin-top: 4px;
-  font-size: 11px;
+  margin-top: var(--space-1);
+  font-size: var(--text-2xs);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* THE STATUS STRIP IS ONE INSTRUMENT BAND: five readouts sharing a single
+   surface, divided by hairlines. Five identical cards floating apart read as a
+   template; one band reads as the state of the machine. */
+.status-strip .metric-row {
+  gap: 0;
+  background: var(--dark);
+  border: var(--hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.status-strip .metric {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.status-strip .metric + .metric {
+  border-left: var(--hairline);
 }
 
 /* --------------------------------------------------- key/value definition */
@@ -429,7 +467,7 @@
 .kv dd {
   margin: 0;
   color: var(--text);
-  font-weight: 550;
+  font-weight: var(--weight-medium);
   overflow-wrap: anywhere;
   text-align: right;
 }
@@ -452,18 +490,20 @@
 .record-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: color-mix(in srgb, var(--surface) 45%, var(--dark));
   border: var(--hairline);
   border-radius: var(--radius-lg);
   min-width: 0;
-  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease), transform var(--fast) var(--ease);
+  /* Colour only: a card that lifts or scales under the pointer is motion for
+     its own sake. */
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 
 .record-card:hover {
-  border-color: color-mix(in srgb, var(--cyan) 24%, var(--border));
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  border-color: var(--border-strong);
+  background: var(--surface);
 }
 
 .record-card.skeleton {
@@ -479,21 +519,22 @@
   min-width: 0;
 }
 
+/* The record icon takes the muted text role and no tile of its own: in a list
+   where every card is the same kind of record, a tinted box per card is
+   decoration. */
 .record-icon {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 20px;
+  height: 20px;
   flex: none;
-  color: var(--cyan);
-  background: color-mix(in srgb, var(--cyan) 10%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--cyan) 18%, transparent);
-  border-radius: var(--radius-md);
+  margin-top: 1px;
+  color: var(--subtle);
 }
 
 .record-icon svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 .record-heading {
@@ -502,15 +543,15 @@
 }
 
 .record-title {
-  font-size: 13.5px;
-  font-weight: 650;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
   color: var(--white);
   overflow-wrap: anywhere;
 }
 
 .record-subtitle {
-  margin-top: 3px;
-  font-size: 11.5px;
+  margin-top: var(--space-1);
+  font-size: var(--text-2xs);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -524,21 +565,27 @@
   align-items: center;
 }
 
+/* Facts in a card: the label role on the left, the value in the text colour.
+   The same two roles as a panel's key/value table, so a fact reads the same
+   wherever it is stated. */
 .record-fields {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 14px;
+  gap: var(--space-1) var(--space-4);
   margin: 0;
-  font-size: 11.5px;
 }
 
 .record-fields dt {
-  color: var(--subtle);
+  color: var(--label-color);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
   white-space: nowrap;
 }
 
 .record-fields dd {
   margin: 0;
+  font-size: var(--text-xs);
   color: var(--text);
   overflow-wrap: anywhere;
 }
@@ -553,61 +600,60 @@
 
 /* ------------------------------------------------------------------ states */
 
+/* A state fills the hole a list would leave: a hairline boundary, one icon, a
+   sentence, and the one action that changes it. */
 .state {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 28px 20px;
+  gap: var(--space-2);
+  padding: var(--space-8) var(--space-6);
   text-align: center;
-  background: color-mix(in srgb, var(--surface) 45%, transparent);
-  border: 1px dashed color-mix(in srgb, var(--border) 90%, transparent);
+  background: color-mix(in srgb, var(--surface) 30%, var(--dark));
+  border: 1px dashed var(--border);
   border-radius: var(--radius-lg);
 }
 
 .state-icon {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: var(--radius-circle);
-  background: var(--surface);
+  width: 32px;
+  height: 32px;
+  margin-bottom: var(--space-1);
   color: var(--muted);
 }
 
 .state-icon svg {
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
 }
 
 .state-warning .state-icon {
-  background: var(--warning-soft);
   color: var(--warning);
 }
 
 /* A failure reads as a failure: its own tone, not the warning's. */
 .state-error .state-icon {
-  background: var(--error-soft);
   color: var(--error);
 }
 
 .state-title {
-  font-size: 13px;
-  font-weight: 650;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
   color: var(--white);
 }
 
 .state-msg {
-  font-size: 11.5px;
-  line-height: 1.5;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
   color: var(--muted);
   max-width: 46ch;
 }
 
 .state-action {
   display: flex;
-  gap: 8px;
-  margin-top: 4px;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .state-loading {
@@ -671,15 +717,14 @@ table.table thead th {
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 10px 12px;
+  padding: var(--space-2) var(--space-3);
   background: var(--dark);
   border-bottom: var(--hairline);
   text-align: left;
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--subtle);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
   white-space: nowrap;
 }
 
@@ -785,7 +830,6 @@ table.table tbody tr:hover td {
 
 .empty-value {
   color: var(--text-subtle);
-  font-style: italic;
 }
 
 .form-actions {
@@ -881,11 +925,10 @@ table.table tbody tr:hover td {
 }
 
 .modal-fields .field > label {
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--subtle);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
 }
 
 .modal-fields .field .field-hint,
@@ -937,11 +980,12 @@ table.table tbody tr:hover td {
   margin: 0;
 }
 
-/* A metric whose value is a WORD ("Not connected") is text, not a number: at 24px mono it was clipped
-   by its own tile. */
+/* A metric whose value is a WORD ("Not connected") is text, not a number: at
+   24px it was clipped by its own tile, and it should read as the value it is. */
 .metric-value.is-text {
-  font-size: 15px;
-  font-weight: 650;
+  padding-top: 8px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
   letter-spacing: 0;
 }
 
@@ -956,10 +1000,12 @@ table.table tbody tr:hover td {
   padding-top: 10px;
 }
 
-/* Two facts per row inside a wide card: the same information, half the height. */
+/* Two facts per row inside a wide card: the same information, half the height.
+   The pairs pack from the left, so a value never floats away from its label. */
 .record-list .record-fields {
-  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
-  column-gap: 16px;
+  grid-template-columns: auto minmax(0, max-content) auto minmax(0, max-content);
+  justify-content: start;
+  column-gap: var(--space-4);
 }
 
 /* Connections is a band of parallel facts, not a column of them. */
@@ -985,35 +1031,13 @@ table.table tbody tr:hover td {
   }
 }
 
-/* The header''s actions sit on the TITLE line, not at the bottom of a wrapped description. */
+/* The header's actions sit on the TITLE line, not at the bottom of a wrapped description. */
 .page-header {
   align-items: flex-start;
 }
 
 .page-actions {
-  margin-top: 24px;
-}
-
-/* Slightly tighter vertical rhythm, so a page''s first row of real content is visible without
-   scrolling on a 900px-tall window. */
-.page-header {
-  margin-bottom: 18px;
-}
-
-.metric {
-  padding: 12px 14px;
-}
-
-.panel-head {
-  padding: 12px 16px 10px;
-}
-
-.panel-content {
-  padding: 12px 16px 16px;
-}
-
-.status-strip {
-  margin-bottom: 14px;
+  margin-top: var(--space-5);
 }
 
 /* The divider above a card body is the separation; the body does not also need a gap above it. */
@@ -1041,11 +1065,10 @@ table.table tbody tr:hover td {
 }
 
 .dd-label {
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--subtle);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
 }
 
 .dd-trigger {
@@ -1481,34 +1504,24 @@ table.table tbody tr:hover td {
    ========================================================================== */
 
 :root {
-  --pad-panel: 18px;
-  --pad-card: 16px;
-  --gap-stack: 16px;
-  --gap-grid: 14px;
-  --gap-field: 16px;
+  /* ONE RHYTHM. These names stay (several pages read them), but every one of
+     them is a step of the shared scale now: 18px and 14px were a fourth and
+     fifth spacing scale invented beside the tokens. */
+  --pad-panel: var(--panel-pad);
+  --pad-card: var(--space-4);
+  --gap-stack: var(--space-4);
+  --gap-grid: var(--space-3);
+  --gap-field: var(--space-4);
 }
 
 /* ------------------------------------------------------------ page rhythm */
 
 .page-header {
-  margin-bottom: var(--space-5);
-}
-
-.page-desc {
-  margin-top: var(--space-2);
-}
-
-.panel-head {
-  padding: 14px var(--pad-panel) 12px;
+  margin-bottom: var(--space-6);
 }
 
 .panel-desc {
-  margin-top: 4px;
-}
-
-.panel-content {
-  padding: 14px var(--pad-panel) var(--pad-panel);
-  gap: var(--gap-stack);
+  margin-top: var(--space-1);
 }
 
 /* ------------------------------------------------------------ card rhythm */
@@ -1713,6 +1726,19 @@ table.table tbody tr:hover td {
   pointer-events: none;
 }
 
+/* THE EXIT. `dialog.js` has already removed the layer from the stack, restored focus and made the layer
+   beneath interactive again — this is only the surface leaving the screen over one short breath, so the
+   dialog never disappears between two frames. Pointer events are off for the same reason: a click during the
+   exit must reach the surface that is really there. */
+.modal-backdrop.is-closing {
+  animation: motion-fade-out var(--normal) var(--ease) forwards;
+  pointer-events: none;
+}
+
+.modal-backdrop.is-closing .modal {
+  animation: motion-lift-out var(--normal) var(--ease) forwards;
+}
+
 /* The header: icon, title, one line of description, one close control. */
 .modal-head {
   display: flex;
@@ -1799,28 +1825,28 @@ table.table tbody tr:hover td {
 .modal-form {
   display: flex;
   flex-direction: column;
-  gap: var(--gap-field);
+  gap: var(--space-3);
 }
 
 .modal-form .field {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-1);
   margin: 0;
 }
 
 .modal-form .field > label {
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--subtle);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
 }
 
 .modal-form .field-hint,
 .modal-form .hint {
-  font-size: 11.5px;
-  line-height: 1.5;
+  margin: 0;
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
   color: var(--muted);
 }
 
@@ -1891,11 +1917,10 @@ table.table tbody tr:hover td {
 }
 
 .modal-meta-label {
-  font-size: 9.5px;
-  font-weight: 650;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--subtle);
+  font-size: var(--label-size);
+  font-weight: var(--label-weight);
+  letter-spacing: var(--label-tracking);
+  color: var(--label-color);
 }
 
 .modal-meta-value {

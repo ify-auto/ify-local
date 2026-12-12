@@ -82,6 +82,9 @@ function isUsableUrl(value) {
  * @param {number} options.startingTabId - the local page key this session owns
  * @param {() => (string|null)} [options.sessionId] - the local session id
  * @param {() => (object|null)} [options.proxyConnection] - the proxy record this session selected
+ * @param {() => (string|null)} [options.proxySelection] - the proxy ID this session selected, EVEN when the
+ *   record behind it cannot be resolved. This is what lets "no proxy, so run direct" and "a proxy was selected
+ *   and is gone" stop being the same value: the second one must never launch a browser. See `desiredEgress`.
  * @param {() => object} [options.settings] - `{ payloadTimeoutMs, navigationTimeoutMs, headless }`
  * @param {() => object[]} [options.targets] - the ACTIVE manifest's pages that declare a `target`
  * @param {() => Date} [options.now]
@@ -95,6 +98,7 @@ export function createBrowserRuntime({
   startingTabId = 0,
   sessionId = () => null,
   proxyConnection = () => null,
+  proxySelection = () => null,
   settings = () => ({}),
   targets = () => [],
   now = () => new Date(),
@@ -158,6 +162,46 @@ export function createBrowserRuntime({
   const desiredProxy = () => {
     const value = typeof proxyConnection === 'function' ? proxyConnection() : proxyConnection;
     return value && typeof value === 'object' ? value : null;
+  };
+
+  /** The proxy ID the session SELECTED — even when the record behind it can no longer be resolved. */
+  const selectedProxyId = () => {
+    const value = typeof proxySelection === 'function' ? proxySelection() : proxySelection;
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  };
+
+  /**
+   * THE SESSION'S EGRESS, AS A DECISION — the one place `null` stops meaning two things.
+   *
+   * `null` used to reach the launch (and the relay) for BOTH "this session runs direct" and "this session has a
+   * proxy that could not be resolved". The relay reads `null` as the deliberate decision to run direct, so a
+   * deleted or unreadable proxy record turned a proxy session into a direct one **silently**: the card still
+   * named the proxy, the session still reported it, and the target site saw this machine's own address.
+   * Those are different facts and they are answered differently here:
+   *
+   *   `{ ok: true,  connection: null }`  no proxy selected — DIRECT is what this session is (allowed, and it is
+   *                                      what a session created without a proxy means);
+   *   `{ ok: true,  connection: {...} }` the selected proxy, resolved — the only egress it may use;
+   *   `{ ok: false, reason: 'proxy_unresolved' }` a proxy IS selected and cannot be resolved — a refusal. A
+   *                                      session that must use a proxy never goes out direct, and never claims
+   *                                      it did: the caller refuses the launch (or the move) by name.
+   */
+  const desiredEgress = () => {
+    const connection = desiredProxy();
+    if (connection) {
+      return { ok: true, connection, id: connection.id ?? selectedProxyId(), direct: false };
+    }
+    const selected = selectedProxyId();
+    if (selected) {
+      return {
+        ok: false,
+        error: 'proxy_unavailable',
+        reason: 'proxy_unresolved',
+        proxyId: selected,
+        message: `the proxy this session selected (${selected}) is no longer configured, and a session that must use a proxy is never run direct`
+      };
+    }
+    return { ok: true, connection: null, id: null, direct: true };
   };
 
   /** The manifest page a url belongs to, read from the ACTIVE payload every time. */
@@ -449,8 +493,31 @@ export function createBrowserRuntime({
       );
     }
 
+    /**
+     * THE EGRESS MUST BE DECIDED BEFORE ANYTHING IS ALLOCATED.
+     *
+     * A session with a proxy that cannot be resolved is a BROWSER THAT MUST NOT START: launching it would dial
+     * the relay with no upstream — a direct connection that the session, its card and its snapshot would all
+     * keep reporting as "through PRX-…". The refusal comes before the relay is bound and before Chrome exists,
+     * so a refused launch leaves no browser, no relay and no port behind.
+     */
+    const egress = desiredEgress();
+    if (egress.ok !== true) {
+      log.problem('browser', {
+        step: 'egress-unresolved',
+        sessionId: key,
+        proxyId: egress.proxyId,
+        reason: egress.reason
+      });
+      return refusal(egress.error, egress.message, {
+        sessionId: key,
+        proxyId: egress.proxyId,
+        reason: egress.reason
+      });
+    }
+
     // THE PROXY IS A LAUNCH OPTION: it is read here, once, and applied by the launch below.
-    const proxy = desiredProxy();
+    const proxy = egress.connection;
     const plan = planFor(active);
     token = newBridgeToken();
 
@@ -508,11 +575,16 @@ export function createBrowserRuntime({
       opened.push(opened_);
     }
 
+    const egressNow = egressStatus();
     log.info('browser', {
       step: 'open',
       sessionId: key,
       headless: mode === 'headless',
       proxyId: appliedProxyId,
+      // WHERE IT REALLY LEAVES, logged at the moment it starts: the relay's own upstream, never the selection.
+      upstreamId: egressNow.upstreamId,
+      direct: egressNow.direct,
+      relayPort: egressNow.relay?.port ?? null,
       targets: opened.length,
       reused: launched.reused === true
     });
@@ -876,7 +948,29 @@ export function createBrowserRuntime({
    * never do.
    */
   async function applyProxy({ force = false } = {}) {
-    const connection = desiredProxy();
+    /**
+     * A MOVE THAT WOULD GO DIRECT IS NOT A MOVE. `setEgress(key, null)` means "run direct" to the relay, so it
+     * may only be reached by a session that really has no proxy. A selected proxy that cannot be resolved is a
+     * refusal — the relay keeps the upstream it has, and the caller is told why instead of being told it moved.
+     */
+    const egress = desiredEgress();
+    if (egress.ok !== true) {
+      log.problem('browser', {
+        step: 'egress-unresolved',
+        sessionId: localSession(),
+        proxyId: egress.proxyId,
+        reason: egress.reason
+      });
+      return {
+        ok: false,
+        error: egress.error,
+        reason: egress.reason,
+        message: egress.message,
+        proxyId: egress.proxyId
+      };
+    }
+
+    const connection = egress.connection;
     const wanted = connection?.id ?? null;
     const running = context !== null;
 
@@ -945,10 +1039,24 @@ export function createBrowserRuntime({
   /**
    * The counterpart of `applyProxy`: the session runs DIRECT.
    *
-   * A running browser is moved to the direct egress the same way (`set(null)`), so removing a proxy is as
-   * live as choosing one.
+   * A running browser is moved to the direct egress the same way (`set(null)`), so removing a proxy is as live as
+   * choosing one. It is an OPERATOR DECISION and nothing else: a session that still has a proxy selected is not
+   * turned direct here, because a clear that arrives as a side effect (a stop, a re-apply, a failed rotation)
+   * must never change where the site sees this session coming from.
    */
   async function clearProxy() {
+    const selected = selectedProxyId();
+    if (selected) {
+      log.warn('browser', { step: 'egress-clear-refused', sessionId: localSession(), proxyId: selected });
+      return {
+        ok: false,
+        error: 'proxy_unavailable',
+        reason: 'proxy_required',
+        proxyId: selected,
+        message: 'this session still has a proxy selected, so its egress was not changed to direct'
+      };
+    }
+
     const wasLive = context !== null;
     const key = localSession();
 
@@ -1135,6 +1243,39 @@ export function createBrowserRuntime({
   }
 
 
+  /**
+   * WHERE THIS SESSION'S TRAFFIC REALLY LEAVES — asked of the RELAY, never inferred from the selection.
+   *
+   * The distinction the whole relay architecture depends on: `proxyId` is what the operator configured, and
+   * `upstreamId` is what the relay is actually dialling. They are reported separately because they can disagree
+   * — that disagreement IS the bug a direct fallback produces, and a snapshot that hid it would report an egress
+   * the site never sees.
+   *
+   * `direct` describes the relay too, and is `null` when there is no relay to ask (nothing is running, so
+   * nothing is claimed). `healthy` is the one field a surface needs: `null` when there is no browser to judge,
+   * `true` when the relay is dialling exactly the proxy this session selected (or when running direct is what
+   * this session is), `false` when a proxy is selected and the traffic is not going through it.
+   */
+  function egressStatus() {
+    const key = localSession();
+    const selected = selectedProxyId();
+    const reported = key && typeof browser.egressOf === 'function' ? browser.egressOf(key) : null;
+    const relay_ = reported?.relay ?? null;
+    const running = relay_?.listening === true;
+    const upstreamId = running ? relay_.upstreamId ?? null : null;
+    const direct = running ? relay_.direct === true : null;
+    return {
+      /** The proxy this session selected — the configured egress. */
+      proxyId: selected,
+      /** The upstream the relay is dialling right now — the APPLIED egress. */
+      upstreamId,
+      direct,
+      /** `null` when no browser is running (nothing to judge), never a guess. */
+      healthy: selected ? (running ? direct !== true && upstreamId === selected : null) : running ? direct === true : null,
+      relay: running ? { port: relay_.port, url: relay_.url } : null
+    };
+  }
+
   /** The non-secret snapshot a surface shows. Never a cookie, never a credential, never a path. */
   function status() {
     const payloadStatus = payloads.status();
@@ -1154,6 +1295,12 @@ export function createBrowserRuntime({
         tabId: localTabId,
         url: currentUrl,
         proxy: appliedProxyId,
+        /**
+         * THE EGRESS, AS IT IS: the proxy this session selected, the upstream the relay is really dialling, and
+         * whether that is direct. `proxy` above is kept unchanged for every existing reader; this is the field
+         * that can show a disagreement, which is exactly what a silent direct fallback used to hide.
+         */
+        egress: egressStatus(),
         /** The profile belongs to the SESSION — one directory per session, never shared. */
         profile: 'session',
         driver: 'playwright',
@@ -1233,7 +1380,13 @@ export function createBrowserRuntime({
     }
 
     const url = currentUrl ?? (page ? page.url() : null);
-    const proxy = desiredProxy();
+    // THE HANDOFF LAUNCHES A NEW PROCESS, so it takes the same guard as an ordinary start: a session whose
+    // selected proxy cannot be resolved is not shown in a window that would come up direct.
+    const egress = desiredEgress();
+    if (egress.ok !== true) {
+      return refusal(egress.error, egress.message, { sessionId: key, proxyId: egress.proxyId, reason: egress.reason });
+    }
+    const proxy = egress.connection;
 
     // ---- 1. THE HEADLESS PROCESS GOES FIRST (one directory, one browser).
     await close();

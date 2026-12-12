@@ -28,7 +28,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 
 import { payloadDir } from '../paths.js';
 import * as db from '../sqlite/index.js';
@@ -37,8 +37,15 @@ import { isVersionLabel } from './manifest.js';
 /** The hash key the server uses for the manifest file. */
 export const MANIFEST_HASH_KEY = 'manifest.json';
 
-/** How many past versions are kept on disk per payload id. */
-export const KEEP_VERSIONS = 3;
+/**
+ * HOW MANY VERSIONS A LOCAL CLIENT KEEPS: exactly ONE — the ACTIVE one.
+ *
+ * The payload is a restricted built-in component, and this store is not a version archive. The version a
+ * session runs is the only one that needs to exist locally: an older directory is bytes nobody reads, a disk
+ * cost that grows with every release, and one more thing a curious operator could open. The main server keeps
+ * the history; this machine keeps what it is running.
+ */
+export const RETAINED_VERSIONS = 1;
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
@@ -144,6 +151,27 @@ export function createPayloadStore({ root = payloadDir } = {}) {
     }
   };
 
+  /**
+   * True when a path the store built still resolves INSIDE the payload root.
+   *
+   * Every removal goes through this. An id or a version label that somehow carried `..` would otherwise be
+   * able to name a directory outside `data/payloads`, and a cleanup must never be able to delete anything
+   * that is not this component's own bytes.
+   */
+  function insideRoot(target) {
+    const path = resolve(target);
+    return path !== base && path.startsWith(`${base}${sep}`);
+  }
+
+  /** Removes one version's directory and its metadata row — only if it is really ours. */
+  function dropVersion(payloadId, version) {
+    const directory = directoryOf(payloadId, version);
+    if (!insideRoot(directory) || directory === resolve(base, String(payloadId))) return false;
+    removeTree(directory);
+    db.get().prepare('DELETE FROM payloads WHERE payload_id = ? AND version = ?').run(payloadId, version);
+    return true;
+  }
+
   /** Removes temporary directories left behind by an interrupted commit. */
   function sweep() {
     if (!existsSync(base)) return 0;
@@ -232,21 +260,29 @@ export function createPayloadStore({ root = payloadDir } = {}) {
     return at;
   }
 
-  /** Keeps the newest `KEEP_VERSIONS` directories for one payload id. */
-  function prune(payloadId, keepVersion) {
+  /**
+   * Keeps the ACTIVE version of one payload id — and, while an update is being committed, the version just
+   * written next to it — and removes every other version's files and metadata row.
+   *
+   * THE ACTIVE VERSION IS NEVER A CANDIDATE. It is read from the activation reference (`current`), not from
+   * the row that happens to sort first, so a cleanup can never delete the bytes the gate is serving. The step
+   * is IDEMPOTENT: a second call, or a call after an interrupted update, finds nothing left to remove.
+   *
+   * @returns {string[]} the version labels that were removed (empty when there was nothing to do).
+   */
+  function prune(payloadId, keepVersion = null) {
+    const keep = new Set([current(payloadId), keepVersion].filter((version) => typeof version === 'string' && version));
+
     const rows = db.get()
       .prepare('SELECT version FROM payloads WHERE payload_id = ? ORDER BY verified_at DESC, rowid DESC')
       .all(payloadId);
 
-    const stale = rows
-      .slice(KEEP_VERSIONS)
-      .map((row) => row.version)
-      .filter((version) => version !== keepVersion);
-
-    for (const version of stale) {
-      removeTree(directoryOf(payloadId, version));
-      db.get().prepare('DELETE FROM payloads WHERE payload_id = ? AND version = ?').run(payloadId, version);
+    const removed = [];
+    for (const row of rows) {
+      if (keep.has(row.version)) continue;
+      if (dropVersion(payloadId, row.version)) removed.push(row.version);
     }
+    return removed;
   }
 
   /** Records which pinned key vouched for a version (set with the activation). */
@@ -377,6 +413,30 @@ export function createPayloadStore({ root = payloadDir } = {}) {
     fingerprint,
     directoryOf,
     sweep,
+    /**
+     * THE ACTIVE-ONLY CLEANUP: after an activation, exactly one version remains.
+     *
+     * Called by the pipeline once the new reference is in place (never before it), so the bytes a running
+     * session's gate resolves are the bytes that stay. Idempotent, and it never touches anything outside the
+     * payload root.
+     *
+     * It removes two kinds of leftovers: a version the metadata knows about but the reference does not, and an
+     * ORPHAN directory with no metadata row at all (an interrupted commit, a hand-edited database) — which no
+     * row-driven prune would ever see and which would otherwise survive every update.
+     */
+    retain: (payloadId, keepVersion = null) => {
+      const removed = prune(payloadId, keepVersion);
+
+      const parent = join(base, String(payloadId));
+      const keep = new Set([current(payloadId), keepVersion].filter((version) => typeof version === 'string' && version));
+      if (insideRoot(parent) && existsSync(parent)) {
+        for (const name of readdirSync(parent)) {
+          if (name.startsWith('.tmp-') || keep.has(name)) continue;
+          if (dropVersion(payloadId, name)) removed.push(name);
+        }
+      }
+      return removed;
+    },
     /** Every payload id with an activated version, newest first (see the module-level export). */
     activePayloadIds,
     /** Removes every stored version of one payload id. Used by a full reset, never by a run. */

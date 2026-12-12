@@ -500,6 +500,19 @@ try {
   equal(invalid.error, 'relay_upstream_invalid', 'by name');
   equal(relay.status().direct, true, 'and the egress that was in use is untouched');
 
+  /**
+   * AND IT IS REFUSED WITHOUT DOWNGRADING A REAL UPSTREAM TO DIRECT.
+   *
+   * This is the shape of the silent fallback: `null` means "run direct" to this relay, so a caller that turned a
+   * failed resolution into `null` would move the session out of its proxy without a word. `set()` refuses the
+   * record instead, and the upstream that was in force stays in force.
+   */
+  equal(relay.set(record('PRX-REAL', 'http', bravoPort)).ok, true, 'a real upstream is put in force');
+  const stillBroken = relay.set({ id: 'PRX-BROKEN-2', server: 'http://127.0.0.1' });
+  equal(stillBroken.ok, false, 'a record with no usable port is refused');
+  equal(relay.status().direct, false, 'and the relay was NOT downgraded to direct');
+  equal(relay.status().upstreamId, 'PRX-REAL', 'the upstream in force is still the real one');
+
   // A RECORD THAT CANNOT BE READ IS NOT A REASON TO GO DIRECT: the launch that would have used it must not
   // happen at all, or the session would quietly come out of a different address than the one it reports.
   const unseeded = createEgressRelay({ upstream: { id: 'PRX-BAD', server: 'nonsense' }, log: quiet });

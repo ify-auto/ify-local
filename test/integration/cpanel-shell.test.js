@@ -432,7 +432,8 @@ try {
 
   check((account.authRows ?? []).includes('Profile ID'), 'the Profile ID lives in Authentication', JSON.stringify(account.authRows));
   check(String(account.authText).includes(PROFILE_ID), 'showing the id the server reported');
-  check(String(account.text).includes('Owner Status'), 'while the owner STATUS is still reported under Account Status');
+  // THE LABEL ROLE IS SENTENCE CASE (§9), so the row is "Owner status" — the FACT is what this asserts.
+  check(/owner status/i.test(String(account.text)), 'while the owner STATUS is still reported under Account Status');
 
   // ------------------------------------------------------------------ [5] nothing polls
   section(5, 'rendering the shell and these pages starts no timer');

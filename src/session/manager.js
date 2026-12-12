@@ -794,6 +794,12 @@ export class SessionManager {
       // THE SESSION'S PROXY IS READ AT CALL TIME, so a selection made after the session was built is
       // the one the next launch applies.
       proxyConnection: () => (session?.proxyId ? this.#proxy.connection(session.proxyId) : null),
+      /**
+       * THE SELECTION, SEPARATE FROM ITS RESOLUTION. `proxyConnection` answers `null` for two different facts — no
+       * proxy, and a proxy that is gone — and the runtime needs to tell them apart: the first runs direct (by
+       * contract), the second must refuse the launch instead of dialling direct behind a card that names a proxy.
+       */
+      proxySelection: () => session?.proxyId ?? null,
       // THE ACTIVE MANIFEST'S OWN PAGES, read at CALL time: a navigation that arrives after a payload
       // update must be decided against the manifest that is active NOW.
       targets: () => this.#manifestTargets(),
@@ -943,7 +949,33 @@ export class SessionManager {
     });
     if (built.ok !== true) return built;
 
-    if (row.proxyId) built.session.selectProxy(row.proxyId);
+    /**
+     * THE RECORDED EGRESS IS RESTORED, AND IT IS NOT ALLOWED TO VANISH QUIETLY.
+     *
+     * `selectProxy` reserves and refuses; a refused selection used to be IGNORED here, which left the rebuilt
+     * session with no proxy at all — so its next start dialled DIRECT while its card named an address. Two
+     * different situations, answered differently:
+     *
+     *   - the row cannot be resolved (deleted, replaced by an import): the ID IS KEPT (`restoreProxy`), so the
+     *     next start refuses by name (`proxy_unresolved`, `proxy_unavailable`) and the operator can point the
+     *     session at another proxy instead of silently losing its egress;
+     *   - the row exists but cannot be taken (another profile holds it): the resume is REFUSED with that reason,
+     *     because starting there would share one egress between two profiles.
+     */
+    if (row.proxyId) {
+      const selected = built.session.selectProxy(row.proxyId);
+      if (selected.ok !== true) {
+        const exists = Boolean(this.#proxy.connection(row.proxyId));
+        if (exists) return { ...selected, sessionId: key };
+        built.session.restoreProxy(row.proxyId);
+        this.#log.problem('session', {
+          step: 'resume-proxy-unresolved',
+          sessionId: key,
+          proxyId: row.proxyId,
+          code: selected.error ?? null
+        });
+      }
+    }
 
     this.#register(built.session);
     this.#log.info('session', { step: 'resumed', sessionId: key, tabId });

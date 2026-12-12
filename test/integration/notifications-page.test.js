@@ -96,6 +96,11 @@ const chrome = spawn(
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
+    // THE WINDOW IS NOT ALWAYS IN FRONT: without these, Chrome treats an occluded window as hidden — no
+    // animation frames, throttled timers — and a paint this suite is waiting for never happens.
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
     `--remote-debugging-port=${DEBUG_PORT}`,
     'about:blank'
   ],
@@ -515,7 +520,13 @@ try {
     [...document.querySelectorAll('#modal-root button')].find((button) => button.textContent === 'Close')?.click();
     return true;
   })()`);
-  await sleep(80);
+  // THE MODAL LEAVES OVER A SHORT ANIMATED EXIT (`core/motion.js`), so the layer is out of the stack at once but
+  // its surface is still on screen for a moment. POLL for the DOM to settle instead of guessing a duration.
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const open = await evaluate(`(document.getElementById('modal-root').textContent ?? '').length > 0`);
+    if (!open) break;
+    await sleep(50);
+  }
 
   const closed = await evaluate(`document.getElementById('modal-root').textContent ?? ''`);
   check(closed === '', 'the data modal closes', closed);
