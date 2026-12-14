@@ -26,8 +26,10 @@ Two sentences hold the whole thing up:
 | Loading / empty / unavailable / error wording | `js/components/states.js` |
 | Dialogs (all of them, including the stacking rule) | `js/core/dialog.js` |
 | Page containers, record cards, metric rows | `js/components/card.js`, `js/components/card-shell.js` |
+| Selectable rows (multi-select lists) | `js/components/select-row.js` |
 | Galleries, capacity and pagination | `js/components/gallery.js`, `js/components/pagination.js` |
 | Tabs | `js/components/tabs.js` |
+| Motion (entrance, stagger, flash, exit) | `js/core/motion.js` (+ `.motion-*` in `css/components.css`) |
 | Toasts | `js/core/notify.js` |
 | Notification sound, unread count | `js/core/notifications.js`, `js/core/audio.js` |
 | Session state (the one frontend copy) | `js/core/session-state.js` |
@@ -203,6 +205,13 @@ clamping and the empty state** — and knows nothing about profiles, sessions or
 - A list that is not a gallery uses `pageOf(items, page, PAGE_SIZE = 4)`; Dashboard's Recent Runs uses 3.
 - **A page never grows an unbounded list.** Long collections are paged, not scrolled into infinity.
 
+### 5.4 The tab strip is a section switch
+
+`components/tabs.js` renders a **full-width strip on a hairline baseline**, not a floating pill box: the
+selected tab is marked by a 2px accent rule under its label, by a heavier weight and by `aria-selected`.
+Wide screens are canonical, so the strip scrolls horizontally instead of collapsing into a menu.
+A page whose content is a single tab still renders one, so the structure of every tabbed page is the same.
+
 ---
 
 ## 6. Dialogs
@@ -339,8 +348,14 @@ this file alone". A component reads a token; it never invents a hex, a radius or
   accents exist as tokens (`--product-blsiy`, `--product-tlsify`, `--product-vfsify`); the platform is
   never renamed to a product. The palette is `assets/brand/KIT.md`, byte-for-byte.
 - **Type.** `Inter` for UI, `JetBrains Mono` for machine-generated values (`.mono`). One scale —
-  `10 / 11 / 12 / 13 / 14 / 15 / 18 / 20 / 24px` — one set of weights (400/500/600/700) and three line
-  heights (tight 1.25 / normal 1.5 / loose 1.65). No component invents a size.
+  `10 / 11 / 12 / 13 / 14 / 15 / 18 / 20 / 24px` — one set of weights (400 / 500 / 600, and no heavier)
+  and three line heights (tight 1.25 / normal 1.5 / loose 1.65). No component invents a size, and
+  **hierarchy comes from size and colour, not from weight**.
+- **The label role.** `--label-size` / `--label-weight` / `--label-tracking` / `--label-color` are stated
+  once and used by every micro-label: a field label, a metric caption, a table header, a nav section, a
+  card's field name, a page eyebrow. Sentence case, 11px, 500, no tracking, the muted step. **Uppercase is
+  reserved for the status badge** (a chip whose word is a state) — never for a label, and never with wide
+  tracking.
 - **Space.** A 4px grid (`--space-1 … --space-16`). Page gap 20px, section gap 24px, content padding 32px.
 - **Radius.** 6 / 8 / 12 / 16 / pill / circle — controlled rounding, not SaaS pills.
 - **Semantic states.** Each state answers three questions, so nothing mixes them up: `--<state>` (the
@@ -352,6 +367,14 @@ this file alone". A component reads a token; it never invents a hex, a radius or
 - **Motion.** `120 / 180 / 240 / 360 ms` on one easing pair, one spin cadence (`720 ms`) and one shimmer
   (`1.4s`), so two indicators never beat at different speeds. Motion signals activity and nothing else;
   `prefers-reduced-motion: reduce` stills every animation and transition.
+- **Motion is a shared behaviour, not a page's own CSS.** `js/core/motion.js` is the only place an
+  entrance, a stagger, a state flash or an exit is described: `enter()` stages the sections of one paint in
+  reading order (`--motion-delay`, one class, cleared when the animation ends), `flash()` marks a change in
+  the tone of what changed, and `afterExit()` runs a removal after the exit — or at once under reduced motion,
+  so nothing is ever left hidden. The keyframes live in `css/components.css`; **no page writes an animation of
+  its own**, and every effect is transform/opacity (a flash tints a background). The dialog uses it for its
+  exit (the layer leaves the stack *immediately*, the surface leaves the screen over one breath) and the toast
+  uses it for both ends.
 - **Focus.** **One ring, everywhere**: 2px accent, 2px offset, applied from the focus tokens on
   `:focus-visible`.
 - **Controls.** Every control is at least 30px tall (36px default) so it stays a comfortable target in a
@@ -362,7 +385,9 @@ this file alone". A component reads a token; it never invents a hex, a radius or
 ## 10. Layout and responsiveness
 
 - **Shell metrics.** Top bar `60px`; rail `240px`, `212px` at `≤1180px`, `72px` icon-only at `≤720px`
-  (labels, section title and footer hidden); content padding `32px`, `20px` at `≤1180px`.
+  (labels, section title and footer hidden); content padding `24px 32px 56px`, `20px` inline at
+  `≤1180px`; navigation rows `36px`, 2–4px apart, one icon column, the section label 20px above its own
+  items and 8px below; panels pad `20px`.
 - **Two columns become one** at `≤920px`, and the breadcrumb is dropped there.
 - **Galleries reflow, they do not shrink.** `repeat(auto-fill, minmax(var(--card-gallery-min), 1fr))` with
   a `248px` minimum (`336px` on Profiles); the capacity arithmetic follows the columns the browser
@@ -436,14 +461,21 @@ this file alone". A component reads a token; it never invents a hex, a radius or
 | Page | The question it answers | Structure | Actions | Sources |
 | --- | --- | --- | --- | --- |
 | **Dashboard** | what is this client doing right now? | five-number strip · Runtime ‖ Recent Runs (3 per page) · Connections band of three | **Sessions**, **Open** (to the owning page) | `/api/status`, `/api/sessions`, `/api/payloads`, `/api/proxies`, gmail status |
-| **Account** | is the IFY account healthy, and is Google set up? | **two tabs**: Status (default) · OAuth | Configure OAuth; Connect / Reconnect / Disconnect / Sign out; audience Add / Remove | see `account-page-contract.md` |
+| **Account** | is the IFY account healthy, and is Google set up? | **two tabs**: Status (the chain · Authentication · Account Status) · OAuth (Audience Management · Google Account · OAuth Configuration) | Check again; Configure OAuth; Connect / Reconnect / Disconnect / Sign out; audience Add / Remove | see `account-page-contract.md` |
 | **Profiles** | which identities exist, and what are their values? | **two tabs**: Profiles · Variables | **New profile**, select, connect/disconnect a mailbox, edit variables | `/api/profiles`, variables API |
 | **Sessions** | what is running, and what can it do? | one tab strip over one paginated gallery (+ a compact group card) | **New session**, Start, Stop, Delete, Proxy, Manage, Open | `/api/sessions`, session stream |
-| **Proxies** | what egress may a session use? | paste panel (format + textarea) · paginated gallery | **Replace proxy pool**, Remove, **Remove all** | `/api/proxies` |
-| **Payload** | is the release real, and may it run? | gate facts · stored releases table · stream state | **Re-check payload** (the server chooses the version, never the operator) | `/api/payloads` |
+| **Proxies** | what egress may a session use? | **the composer** (format + textarea) · **the rack** (one slot per stored proxy · four counts · the schemes present · the shared pager, three rows a page) · **the register** (one row per proxy, 6 per page) | **Paste a new pool** (to the composer), **Replace proxy pool**, Details, Remove, **Remove all** | `/api/proxies` |
+| **Payload** | is the automation component installed, current and safe to run? | **restricted**: one panel — the seal (condition · version · integrity · last update) over the update band (four real stages, or availability + the one action). No inventory, no scripts, no manifest, no download | **Install component / Update to x.y.z / Check for updates** | `GET /api/payloads` (curated), `POST /api/payloads/refresh`; see `payload-page-contract.md` |
 | **Notifications** | what did the main server say? | Inbox panel of card-shell cards, newest first | **Remove**, view `data` in a wide dialog | notifications API + stream |
 
 Page-level rules that hold across all seven:
+
+- **The Payload is a restricted built-in component.** Its page may show only its operational state and its
+  installation/update lifecycle (installed · active version · ready · integrity verdict · last update · an announced
+  update · the stage of a running one · a safe sentence). Scripts, manifests, page mappings, hashes, keys,
+  verification detail and raw error text exist in neither the page nor the API document it reads; there is no
+  inventory, no download and no inspection route. Local storage keeps **one** version — the active one. See
+  `payload-page-contract.md`.
 
 - **Dashboard** reports the mailbox as **authentication only** — `Access` or `Denied` — with no address, no
   connection state and no polling detail; the per-profile reason lives on Profiles, where it can be acted
@@ -453,6 +485,12 @@ Page-level rules that hold across all seven:
 - **Proxies** offers the **formats the server says it can read** (`formats` on the list document), shows an
   example of the selected one, and refuses a line written differently — with its **number and a reason** —
   before anything is written. A password never reaches the page.
+- **Proxies reads as an instrument, not a form**: the pool is drawn ONCE as a **rack** (one slot per stored
+  proxy, lit while a session is out through it, dim while switched off, a bar under the default), paginated by the
+  shared control **three rows to a page**, counted once as four figures, and distributed once by the schemes the
+  records actually carry. It says nothing about health, because the API publishes none — `inUse` is a
+  reservation, not a verdict. The records are a **register** of rows (one record, one card), and the destructive
+  write path opens the page as a two-column **composer**. See `proxies-page-contract.md`.
 - **Notifications** marks what it displays as read; one that arrives while the tab is hidden stays unread
   until the tab is visible again; the page itself plays no sound (the centre does, once).
 
@@ -522,6 +560,8 @@ A change that breaks any of these breaks the contract, whatever it looks like:
 | Seven routes, route order, a page module per route, no `innerHTML` outside `icon.js`, no `alert`/`confirm`, every `/api/…` path is a registered route | `test/unit/frontend.test.js` |
 | The shell in real Chrome: no Refresh in the top bar, the sidebar footer names the **local** address, the Dashboard's mailbox card, Account's exactly-two tabs, **no timer started by rendering** | `test/integration/cpanel-shell.test.js` |
 | Account = two tabs, Status first, the section titles, no secret rendered | `test/unit/account-page.test.js` |
+| The Account page's composition (dossier rail, ledger, capacity band, shared select rows, shared motion, no raw button/checkbox) | `test/unit/account-page.test.js` §[7] |
+| The shared motion utilities: stagger, one-shot flash, one exit, reduced motion | `test/unit/motion.test.js` |
 | Card shell = HEADER → BADGES → BODY → PROGRESS → FOOTER; columns × two rows; no polling; one stylesheet loaded last | `test/unit/card-shell.test.js`, `test/integration/card-shell.test.js` |
 | Sessions: one initial read then the stream, one gallery, the card's browser/state/error, the shipped sounds only | `test/unit/sessions-page.test.js`, `test/integration/cpanel-sessions.test.js` |
 | Dialog rows/footer/close, and the "no rows" case | `test/unit/status-dialog.test.js` |
@@ -531,3 +571,54 @@ A change that breaks any of these breaks the contract, whatever it looks like:
 
 **Changing the contract means changing the module *and* its test together.** A page that needs a new
 surface asks the shared component for it first; a component that needs a new colour asks `tokens.css`.
+
+---
+
+## 17. The visual refinement pass
+
+The direction, taken from what this product is — a desktop operations console that runs real browsers on
+the operator's own machine — is **instrument-like, exact, quiet**: navy-black surfaces, hairlines, mono
+readouts, and one teal light that means *this is live right now*. Nothing glows; the chrome stays quiet so
+the live numbers carry the colour. What changed, and why:
+
+| Pass | What was wrong | What it is now |
+| --- | --- | --- |
+| **Labels** | 21 rules shouted micro-labels in capitals at `0.08–0.2em` tracking (metric captions, table headers, card fields, nav section, page eyebrow, dialog labels); `.field-hint` had no base rule, so page hints rendered as body text and read like headings | One **label role** (sentence case, 11px, 500, no tracking) used everywhere; `.field-hint` defined once; uppercase left to the status badge |
+| **Type** | weights 550/650/700 and a 26px page title outside the scale | 400/500/600 only; page title `--text-2xl`; panel/card titles 600; figures 500 with tabular numbers |
+| **Surfaces** | hue gradients on the sidebar, panels, primary button and progress fill; a radial wash behind the accent panel; a teal-glow logo, halo'd status dots, shadowed cards | Flat surfaces plus hairlines; the accent panel carries a 2px top rule; the primary button is one flat fill |
+| **Rhythm** | four competing spacing scales (`18px`, `14px`, `7px`, ad-hoc `11.5px` type); duplicated declarations for the same selectors | One 4px scale; the duplicated `.panel-head` / `.panel-content` / `.page-header` / `.metric` declarations are gone |
+| **Density** | a 6-row textarea and a wall of prose pushed the Proxies pool below the fold | 4-row textarea, quiet hints, 20px panel padding — the composer now opens the page, and the pool follows it with a paginated strip (three rows a page) instead of an unbounded wall of marks |
+| **Composition** | eight pages of records, and the two that are not a collection (Account, Proxies) still read as one | Account is a **dossier** (`account-page-contract.md`), Proxies is an **egress rack** (`proxies-page-contract.md`): each page states its subject once, in a shape no other page uses |
+| **Data** | five equal metric cards, and a word (`Connected`) set at 24px like a count | One **instrument band** with hairline-separated readouts; a value that is a word is set as text (`format.js#metric`) |
+| **Hierarchy** | the Profiles page said "Profiles" four times (nav, title, tab, panel); cards carried a tinted icon tile per row | The page's one action moved to the page header; the duplicate panel head is gone; card icons take the muted text role and no tile |
+| **Details** | tab strip was a bordered box; group facts were a two-column table with its middle lines missing; a card hover moved | Underline tab strip; the group card is one continuous two-column table; hover changes colour only |
+
+Two behaviours were fixed because they showed on screen, not because they were restyled: an **empty
+message slot** (`div.state-msg`) reserved a row of space on every page that had one, and a **metric whose
+value is a word** was sized like a figure. Both live in `format.js` / `app.css` and neither changes what
+the server is asked for.
+
+---
+
+## 18. The Account page pass
+
+The Account page was the one surface that read like a generic settings screen: two equal rounded panels of
+`dt`/`dd` rows on the Status tab, and — on the OAuth tab — three oversized metric tiles beside a browser-default
+checkbox list. The product's own idea gave the direction instead: **this page is the record of one
+authorization**, so it is composed as a dossier, not as a collection of cards.
+
+| Pass | What was wrong | What it is now |
+| --- | --- | --- |
+| **Composition** | a band of three boxes above two equal panels, and an audience tab that was a form | **The chain**: this machine → main server → Google, three hops with lamps, drawn as the **rail** down the left of the record (horizontal again below 921px), the facts beside it |
+| **Facts** | `dt`/`dd` rows in a card, values left-aligned beside their labels | **A ledger**: label left, fact right, one hairline per row, right-aligned values, hover tint — the densest thing in the panel and the easiest to scan |
+| **Numbers** | `Current audience / Limit / Remaining` as three tiles that said the same thing three times | **One capacity band**: the figure, what it is measured against, the room left, and a hairline track that fills with the accent (scaled, never resized) |
+| **The account list** | native checkboxes in a scroll box; the toolbar wrapped under the search | **The roster**: shared selectable rows (`select-row.js`) with a drawn mark, the address in mono, its domain beneath, reflowing into columns; search on its own line; the bulk actions and their count together |
+| **Adding** | a raw textarea and a button that stayed enabled when empty | **A composer**: mono textarea, a button that is disabled until there is something to add, a busy state while the server does the read-modify-write |
+| **Controls** | the page built its own `<button class="btn …">` elements | every control is `ui.button()` / `statusBadge()` / `createDropdown()` / `selectRow()`; **no raw button and no native checkbox** is written by the page (pinned by its unit test) |
+| **Motion** | none: a tab switch was an instant swap, dialogs vanished on close | `core/motion.js`: the chain and the panels arrive in reading order, an operation's result flashes, the dialog and the toast leave over one breath — all transform/opacity, all stilled by `prefers-reduced-motion` |
+| **Observability** | the page could not be re-read without a reload | **Check again** in the page header re-issues the same reads (no new endpoint) and stages the paint again |
+
+Two rules were kept exactly: **no secret is rendered** (the key, the client secret) and **every field is the
+server's** (`Unavailable` where nothing was published). The tab structure, the section titles and every endpoint
+are unchanged, so `test/integration/cpanel-shell.test.js` still asserts the same page.
+

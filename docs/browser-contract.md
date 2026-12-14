@@ -380,6 +380,25 @@ A message arrives normalized: `from` is `{ name, address }`, `subject` and `date
   of handing Chrome the proxy directly). A rotation is the same path (`session/manager.js` → `rotateProxy`),
   and an installed relay is closed with its browser, so a stopped session leaves no port bound and no tunnel
   open. Proxy credentials never reach Chrome: they are the relay's business.
+- **A session that must use a proxy NEVER runs direct, and never claims it did.** The upstream is resolved
+  from `proxy.connection(session.proxyId)`, which answers `null` for two very different facts — "this session
+  has no proxy" (direct is what it is) and "this session's proxy no longer resolves" (a fault). The relay
+  reads `null` as the deliberate decision to go direct, so the two are separated *before* it
+  (`runtime.desiredEgress()`): a selected proxy that cannot be resolved refuses the launch
+  (`proxy_unavailable`, `reason: 'proxy_unresolved'`, naming the proxy id and no credential) with no Chrome
+  and no relay bound, refuses a live move instead of handing the relay `null`, and is never "recovered" by
+  rotating to another egress — that would move the session somewhere the operator never chose. The same guard
+  covers `reveal()` and `clearProxy()`: only a session with no proxy selected may be cleared to direct, so a
+  stop, a re-apply or a failed rotation can never turn a proxy session into a direct one. This is the
+  deletion rule the proxies page already documents (a session whose row was removed keeps the id and refuses
+  to start until it is given another) — now enforced rather than assumed.
+- **The snapshot separates what was SELECTED from what is APPLIED.** `session.status().browser.egress` is
+  `{ proxyId, upstreamId, direct, healthy, relay: { port, url } | null }`, read from the relay itself
+  (`browser.egressOf`) and never from the selection: `proxyId` is the operator's configured egress,
+  `upstreamId` is what the relay is dialling right now, `direct` describes the relay (`null` when nothing is
+  running, because nothing is claimed then), and `healthy` is `true` when the two agree (or when running
+  direct is what this session is), `false` when a proxy is selected and the traffic is not going through it,
+  `null` when there is no browser to judge. The pre-existing `proxy` field is unchanged for every reader.
 - **Headless is per session** (`browser.headless` in `config/default.json`, overridable by the
   session's mode), and `viewport: null` keeps the real window size rather than a fixed one.
 - **Chrome's sandbox stays ON.** Playwright disables it by default, which passes `--no-sandbox`: Chrome then
@@ -596,6 +615,14 @@ the lock held until it is done, and the same session (same id, same persistent p
 `test/unit/session-groups.test.js` pins the parent Stop of §8: it **preempts** a group start that is still
 opening children (never `group_busy`), cancels a child that only reaches `starting` during the sweep, and
 refuses any start asked for in that window (`group_stopping`).
+
+`test/unit/session-egress-guard.test.js` pins §6's fail-closed egress rule — the suite that would have caught
+the silent direct fallback: a resolvable proxy is measured carrying the traffic through the upstream (a request
+through the relay the launch was given arrives at the target stamped by the proxy), a session with no proxy
+still runs direct, a session whose proxy record was deleted **refuses the launch** (`proxy_unavailable`,
+`proxy_unresolved`, no Chrome, no relay bound, no rotation to another egress), a live apply that would go direct
+is refused instead of handing the relay `null`, a clear never turns a proxy session direct, and the snapshot
+reports the selected proxy and the applied upstream separately (`healthy: false` when they disagree).
 
 The refusal contract of §6.1 is pinned by three suites, and they fail if the client goes back to reporting
 a block page as a completed run:
