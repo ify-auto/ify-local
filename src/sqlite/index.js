@@ -750,6 +750,26 @@ export const migrations = [
       CREATE INDEX idx_telegram_deliveries_at ON telegram_deliveries (at DESC, created_at DESC);
       CREATE INDEX idx_telegram_deliveries_status ON telegram_deliveries (status, created_at DESC);
     `
+  },
+  {
+    version: 23,
+    name: 'appointment-proxy',
+    up: `
+      -- THE PROXY THAT ACTUALLY CREATED THIS ACCOUNT'S APPOINTMENT — one JSON record per session.
+      --
+      -- WHY A COLUMN AND NOT A PROGRESS FIELD. The successful appointment proxy is a fact about the ACCOUNT's
+      -- appointment, not about the run that happened to report it: a rotation changes the egress, a later failed
+      -- attempt must not erase it, and the card must still show it after the run finished, the browser was
+      -- stopped, or this process restarted. It is therefore kept beside the session's own record, written only by
+      -- a confirmed booking report (\`session/appointment.js\` owns the merge rules), and it survives every
+      -- progress change.
+      --
+      -- THE RECORD holds: the main session, the member session, the account/profile, the proxy the payload used
+      -- (id AND the exact string the server resolved at report time), the appointment reference, the result, the
+      -- usage instant and the last successful update. The exact string is stored so the copy route can answer it
+      -- after the proxy record itself has been edited or removed; NO SNAPSHOT ever carries it unmasked.
+      ALTER TABLE automation_sessions ADD COLUMN appointment TEXT;
+    `
   }
 ];
 

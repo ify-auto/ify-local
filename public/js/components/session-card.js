@@ -34,6 +34,8 @@ import { actionButton } from "./form.js";
 import { openStatusDialog } from "./status-dialog.js";
 import { BrowserStatus } from "./browser-status.js";
 import { patchSessionProgress, sessionProgress } from "./progress.js";
+import { fmtTime, accountLabel } from "../core/format.js";
+
 
 /** The three states, verbatim: the badge shows exactly what the backend reported. */
 const IDLE = "IDLE";
@@ -175,6 +177,37 @@ export function errorRow(error) {
 }
 
 /**
+ * THE SUCCESSFUL APPOINTMENT PROXY of one session snapshot, or null.
+ *
+ * THE AUTHORITY IS `session.appointment` — the record the local server keeps, written only by a confirmed booking
+ * and aggregated per account. `progress.appointmentProxy` is the LEGACY carrier of a payload that reports only an
+ * id, and it is the fallback: a card that ignored it would print nothing for an appointment that plainly exists.
+ */
+export function appointmentOf(session) {
+  const record = session?.appointment ?? null;
+  if (record && typeof record === "object") {
+    if (record.hasSuccess === true && (record.proxy || record.proxyId)) return record;
+    if (record.attempt) return record;
+  }
+  const legacy = session?.progress?.appointmentProxy;
+  if (typeof legacy === "string" && legacy) {
+    return {
+      hasSuccess: true,
+      legacy: true,
+      proxyId: legacy,
+      proxy: legacy,
+      usedAt: session?.progress?.at ?? null,
+      updatedAt: null,
+      account: null,
+      result: "created",
+      appointment: null,
+      attempt: null,
+    };
+  }
+  return null;
+}
+
+/**
  * ONE session card, with in-place updates.
  *
  * @param {object} options
@@ -270,10 +303,22 @@ export function sessionCard({
    * changes it; this one is where the appointment was made, and the payload KEEPS that appointment across
    * rotations. Two different addresses on the two rows is therefore normal, not a contradiction.
    */
-  const appointmentProxyValue = el("span", { class: "session-appointment-proxy" });
+  const appointmentProxyValue = el("div", { class: "session-appointment-cell" });
   fillProxyCell();
   fillErrorCell();
   fillAppointmentProxyCell();
+
+  /** Whether THIS snapshot has an appointment fact to show (a success, or at least an attempt). */
+  function hasAppointmentProxy(session = view.session) {
+    const record = appointmentOf(session);
+    return Boolean(record);
+  }
+
+  /** The LEGACY carrier's own id, when the payload reported only that. */
+  function legacyAppointmentProxy() {
+    if (view.session?.progress?.appointmentProxy) return view.session.progress.appointmentProxy;
+    return null;
+  }
 
   // ---- the actions ---------------------------------------------------------
   const toggle = actionButton(isStopAction() ? "Stop" : "Start", {
@@ -508,21 +553,87 @@ export function sessionCard({
   }
 
   /**
-   * THE APPOINTMENT-PROXY CELL: the egress the booking was made through, or an EMPTY cell when nothing has been
-   * reported yet.
+   * THE APPOINTMENT-PROXY CELL — the egress the booking was made through, the account it belongs to, when it was
+   * last used successfully, and the one control that hands over the EXACT string.
    *
-   * The row exists only when there is something to show — the same rule the Message row follows — because most
-   * of a session's life has no appointment behind it yet, and an "Appointment proxy — not reported" row on every
-   * card is noise. `null`/absent/empty progress all read the same way: nothing to say.
+   * THE VALUE IS A CONFIRMED ONE. `session.appointment` is written only by a report of a successful booking (the
+   * local server owns the rules), so a rotation that has not booked anything, and an attempt that failed, never
+   * become the value of this row — a failure is named as a failure, under the success it did not replace.
+   *
+   * THE EXACT PROXY IS NEVER IN THE SNAPSHOT. `record.proxy` is already masked by the server, and the Copy control
+   * asks the one route that answers the credential (`GET /api/sessions/:id/appointment-proxy`), which is `no-store`
+   * and about THIS session alone. A role that cannot copy still reads the address it needs.
+   *
+   * The row exists only when there is something to show — the same rule the Message row follows — because most of a
+   * session's life has no appointment behind it yet, and an "Appointment proxy — not reported" row on every card is
+   * noise.
    */
   function fillAppointmentProxyCell() {
-    const reported = view.session?.progress?.appointmentProxy;
-    const id = typeof reported === "string" ? reported.trim() : "";
-    appointmentProxyValue.textContent = id;
-    appointmentProxyValue.title = id
-      ? `the appointment this session holds was created through ${id} — the payload keeps it when it rotates`
-      : "";
-    return Boolean(id);
+    const record = appointmentOf(view.session);
+    const nodes = [];
+
+    if (record?.hasSuccess === true) {
+      const shown = record.proxy || record.proxyId || "";
+      const id = record.proxyId ?? legacyAppointmentProxy() ?? shown;
+      const copy =
+        view.handlers.copyAppointmentProxy && (record.proxyId || record.legacy)
+          ? el("button", {
+              class: "session-proxy-copy session-appointment-copy",
+              type: "button",
+              text: "Copy",
+              title: "copy the exact proxy that created this appointment",
+              onclick: () => view.handlers.copyAppointmentProxy?.(view.session),
+            })
+          : "";
+
+      nodes.push(
+        el(
+          "div",
+          { class: "session-appointment-line" },
+          el("span", {
+            class: "session-appointment-proxy",
+            text: shown,
+            title: `the appointment this session holds was created through ${id} — the payload keeps it when it rotates`,
+          }),
+          copy,
+        ),
+      );
+
+      const meta = [];
+      if (record.usedAt) meta.push(`Last successful use: ${fmtTime(record.usedAt)}`);
+      meta.push(`Account: ${accountLabel(record.account)}`);
+      nodes.push(el("div", { class: "session-appointment-meta", text: meta.join(" \u00b7 ") }));
+
+      if (record.appointment?.id) {
+        const date = record.appointment.date ? ` \u00b7 ${record.appointment.date}` : "";
+        const number = record.appointment.number ? ` \u00b7 ${record.appointment.number}` : "";
+        nodes.push(
+          el("div", {
+            class: "session-appointment-meta",
+            text: `Appointment: ${record.appointment.id}${date}${number}`,
+          }),
+        );
+      }
+    } else {
+      nodes.push(el("span", { class: "session-appointment-none", text: "no successful booking reported yet" }));
+    }
+
+    /** A FAILED (or pending) attempt is NAMED, under the success it did not replace — never as the success. */
+    const attempt = record?.attempt ?? null;
+    if (attempt && attempt.result !== "created" && attempt.result !== "existing") {
+      const what = attempt.proxy || attempt.proxyId || "a proxy";
+      const why = attempt.reason ? `: ${attempt.reason}` : "";
+      nodes.push(
+        el("div", {
+          class: `session-appointment-attempt is-${attempt.result}`,
+          text: `Last attempt through ${what} ${attempt.result === "failed" ? "failed" : "is pending"}${why}`,
+          title: attempt.at ? `reported at ${attempt.at}` : "",
+        }),
+      );
+    }
+
+    appointmentProxyValue.replaceChildren(...nodes);
+    return Boolean(record);
   }
 
   /** The body's field list. The Message row exists ONLY when there is a message to show. */
@@ -533,9 +644,10 @@ export function sessionCard({
       ["Proxy", proxyValue],
     ];
     // THE APPOINTMENT'S OWN EGRESS: shown the moment a payload reports it, and never invented otherwise.
-    if (view.session?.progress?.appointmentProxy) {
+    if (hasAppointmentProxy()) {
       entries.push(["Appointment proxy", appointmentProxyValue]);
     }
+
     if (view.session?.error) entries.push(["Message", errorValue]);
     return cardFields(entries);
   }
@@ -599,12 +711,17 @@ export function sessionCard({
       before?.appliedProxyId !== nextSession?.appliedProxyId;
     const errorChanged = !same(before?.error, nextSession?.error);
     /**
-     * A BOOKING'S EGRESS IS NEWS ONLY ONCE. `progress` is replaced wholesale on every report, so the comparison
-     * is on the VALUE — otherwise every step of the run would rebuild the field list for nothing.
+     * A BOOKING'S EGRESS IS NEWS ONLY ONCE. The record is replaced on every report that touches it (an attempt, a
+     * corroboration), so the comparison is on the VALUE — otherwise every step of the run would rebuild the field
+     * list for nothing. The LEGACY carrier is compared too: a payload that reports only an id must still move the
+     * row it is the value of.
      */
     const appointmentProxyChanged =
+      !same(before?.appointment ?? null, nextSession?.appointment ?? null) ||
       (before?.progress?.appointmentProxy ?? null) !==
-      (nextSession?.progress?.appointmentProxy ?? null);
+        (nextSession?.progress?.appointmentProxy ?? null);
+    const appointmentRowBefore = hasAppointmentProxy(before);
+
     const actionsChanged = !same(before?.actions, nextSession?.actions);
     const nameChanged =
       (before?.label || before?.id) !== (nextSession?.label || nextSession?.id);
@@ -645,20 +762,22 @@ export function sessionCard({
       profileValue.textContent = view.profileLabel(nextSession);
     if (proxyChanged) fillProxyCell();
 
-    if (errorChanged) {
-      fillErrorCell();
-      // The ROW LIST changes shape (a failure appeared, or was cleared): rebuild the fields region only.
-      const nextFields = buildFields();
-      fieldsNode.replaceWith(nextFields);
-      fieldsNode = nextFields;
-    } else if (appointmentProxyChanged) {
-      // The same rebuild for the other row that comes and goes: a booking was reported (or a repair re-reported
-      // a different egress), so the field list is re-made — one card's body, never the gallery.
-      fillAppointmentProxyCell();
+    /** A booking's egress moved: the cell is re-filled, and the ROW LIST is rebuilt only if the row came or went. */
+    if (appointmentProxyChanged) fillAppointmentProxyCell();
+    if (errorChanged) fillErrorCell();
+
+    if (errorChanged || (appointmentProxyChanged && appointmentRowBefore !== hasAppointmentProxy())) {
+      /**
+       * The ROW LIST changes shape (a failure appeared, a booking row came or went): ONLY the fields region is
+       * rebuilt. A newer success, a corroboration or a failed attempt inside a row that is already on screen is a
+       * VALUE change, handled above — so the field list (with its focus and the Copy control) keeps its identity.
+       */
       const nextFields = buildFields();
       fieldsNode.replaceWith(nextFields);
       fieldsNode = nextFields;
     }
+
+
 
     if (transitionChanged || stateChanged) renderTransition();
     // THE PAYLOAD'S BUTTONS: reconciled only when their own list changed — never rebuilt with the card.

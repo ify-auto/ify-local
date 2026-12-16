@@ -65,7 +65,8 @@ export function newSessionId(generate = randomUUID) {
 const COLUMNS = `id, label, mode, state, proxy_id, payload_id, tab_id, url,
                  profile_id, local_profile_id,
                  started_at, created_at, updated_at, closed_at, error, progress, blocked_until,
-                 group_id`;
+                 group_id, appointment`;
+
 
 const rowToRecord = (row) =>
   row
@@ -96,6 +97,14 @@ const rowToRecord = (row) =>
         error: db.readJson(row.error, null),
         // THE PROGRESS RECORD the payload reported, kept for as long as the session row exists.
         progress: db.readJson(row.progress, null),
+        /**
+         * THE APPOINTMENT PROXY RECORD — the egress that actually created this account's appointment, and the
+         * appointment it produced (`session/appointment.js`). It is a SEPARATE fact from `progress`: it is written
+         * only by a confirmed booking report, it survives every later step, rotation and failure, and it is what
+         * the main session aggregates per account. `null` means nothing was ever reported.
+         */
+        appointment: db.readJson(row.appointment, null),
+
         // THE SITE'S COOLDOWN: the instant before which this session must not navigate again. NULL when no
         // hold is in force — including after an expired one, which the session clears when it reads it.
         blockedUntil: row.blocked_until ?? null
@@ -128,8 +137,8 @@ export function save(record) {
       `INSERT INTO automation_sessions
          (id, label, mode, state, proxy_id, payload_id, tab_id, url,
           profile_id, local_profile_id, started_at,
-          created_at, updated_at, closed_at, error, progress, blocked_until, group_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          created_at, updated_at, closed_at, error, progress, blocked_until, group_id, appointment)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          label = excluded.label, mode = excluded.mode, state = excluded.state,
          proxy_id = excluded.proxy_id, payload_id = excluded.payload_id, tab_id = excluded.tab_id,
@@ -138,7 +147,7 @@ export function save(record) {
          started_at = excluded.started_at, updated_at = excluded.updated_at,
          closed_at = excluded.closed_at, error = excluded.error,
          progress = excluded.progress, blocked_until = excluded.blocked_until,
-         group_id = excluded.group_id`
+         group_id = excluded.group_id, appointment = excluded.appointment`
     )
     .run(
       record.id,
@@ -158,8 +167,10 @@ export function save(record) {
       record.error ? db.writeJson(record.error) : null,
       record.progress ? db.writeJson(record.progress) : null,
       record.blockedUntil ?? null,
-      record.groupId ?? null
+      record.groupId ?? null,
+      record.appointment ? db.writeJson(record.appointment) : null
     );
+
   return record;
 }
 

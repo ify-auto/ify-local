@@ -283,6 +283,18 @@ export function createSessionState({ now = () => Date.now(), setTimeout: defer =
 
     if (type === 'session.progress') {
       const progress = payload.progress ?? payload.session?.progress ?? null;
+      /**
+       * THE APPOINTMENT'S OWN PROXY rides the same frame (`session.progress`), so a booking confirmation reaches the
+       * card with the report that changed it — never through a second channel that could be missed or applied in a
+       * different order. The frame's SNAPSHOT is authoritative when it carries one (its `appointment` is `null` when
+       * there is none, which is how a cleared record is removed); `undefined` means the frame did not speak about it
+       * and the record's value is left alone.
+       */
+      const appointment = payload.session?.id
+        ? payload.session.appointment ?? null
+        : payload.appointment !== undefined
+          ? payload.appointment
+          : undefined;
       // THE PROGRESS THE RECORD ALREADY HAD, read BEFORE the frame's own snapshot is written: that
       // snapshot carries the new progress, so comparing afterwards would always look like a no-op.
       const before = records.get(sessionId)?.session ?? null;
@@ -300,15 +312,24 @@ export function createSessionState({ now = () => Date.now(), setTimeout: defer =
       }
 
       const current = records.get(sessionId).session;
-      const merged = { ...current, progress };
-      // THE SAME PROGRESS IS THE SAME CARD: patching it again would rebuild text that is already right.
-      if (sameSnapshot(before ? before.progress ?? null : null, progress)) {
+      const merged = {
+        ...current,
+        progress,
+        ...(appointment !== undefined ? { appointment } : {})
+      };
+      // THE SAME PROGRESS AND THE SAME APPOINTMENT IS THE SAME CARD: patching it again would rebuild text that is
+      // already right.
+      const progressSame = sameSnapshot(before ? before.progress ?? null : null, progress);
+      const appointmentSame =
+        appointment === undefined || sameSnapshot(before ? before.appointment ?? null : null, appointment);
+      if (progressSame && appointmentSame) {
         return { applied: false, change: 'unchanged', sessionId, session: current };
       }
       records.set(sessionId, { session: merged, seq: ++seq });
       announce('progress', sessionId, merged);
       return { applied: true, change: 'progress', sessionId, session: merged };
     }
+
 
     // session.created / session.updated / session.state / proxy.changed all carry a snapshot.
     if (!payload.session?.id) {

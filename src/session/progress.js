@@ -326,6 +326,17 @@ export function normalizeProgress(data) {
    */
   const askedProxy = typeof data.appointmentProxy === 'string' ? data.appointmentProxy.trim() : '';
   const appointmentProxy = askedProxy && PROXY_ID.test(askedProxy) ? askedProxy : null;
+  /**
+   * A RESULT WORD RETIRES THE LEGACY CARRIER.
+   *
+   * `appointmentProxy` on a progress report used to be the only way a payload could say "this proxy created the
+   * appointment", and it is still accepted for a payload that sends nothing else. The moment the report states
+   * `appointmentResult`, the appointment is a fact the local server keeps in its own record
+   * (`session/appointment.js`) — progress must not also carry the id, or a FAILED attempt would overwrite the id
+   * of the last successful one through the legacy fallback a card reads.
+   */
+  const appointmentReport = typeof data.appointmentResult === 'string' || isPlainObject(data.appointment);
+
   const progress = {
     status: text(data.status),
     message: text(data.message),
@@ -340,7 +351,7 @@ export function normalizeProgress(data) {
   };
   // An audio that was ASKED FOR and is not one of ours is reported as such — the event is still accepted.
   if (askedAudio && audio === null) progress.audioRejected = true;
-  if (appointmentProxy) progress.appointmentProxy = appointmentProxy;
+  if (appointmentProxy && !appointmentReport) progress.appointmentProxy = appointmentProxy;
   if (steps.length) progress.steps = steps;
 
   const usable =
@@ -352,6 +363,7 @@ export function normalizeProgress(data) {
     progress.total !== null ||
     progress.stopped === true ||
     Boolean(progress.appointmentProxy) ||
+    Boolean(appointmentReport) ||
     Boolean(progress.steps);
   if (!usable) {
     return refusal('invalid_event_data', 'progress carries no usable field (status, message, audio, current, total, steps)');
@@ -532,21 +544,31 @@ export function groupProgress(children) {
    * THE EGRESS THAT HOLDS AN APPOINTMENT — the MAIN session's own answer.
    *
    * An appointment belongs to the egress that created it, and the payload that booked it says which proxy holds
-   * it (`progress.appointmentProxy`). That fact was only derivable from a CHILD snapshot on the surface, so a
-   * main session whose children had been reloaded out of the page, pruned, or read from their stored rows could
-   * show nothing at all while the appointment plainly existed. The aggregate is therefore computed HERE, where
-   * every child record is in hand, and it is what the parent card reads.
+   * it. That fact used to be derivable only from a CHILD's progress record, so a main session whose children had
+   * been reloaded out of the page, pruned, or read from their stored rows could show nothing at all while the
+   * appointment plainly existed. The aggregate is therefore computed HERE, where every child record is in hand,
+   * and it is what the parent card reads.
+   *
+   * THE AUTHORITY IS THE CHILD'S APPOINTMENT RECORD (`child.appointment`, `session/appointment.js`), which is
+   * written only by a confirmed booking and survives a rotation; `progress.appointmentProxy` is the LEGACY carrier
+   * and remains the fallback for a session whose record predates this build.
    *
    * Distinct values only, in the children's own order, so two members sharing one egress read as one. Nothing is
    * invented: no child reported one, and the key is simply absent.
    */
   const appointmentProxies = [];
   for (const child of list) {
-    const reported = isPlainObject(child?.progress) ? child.progress.appointmentProxy : null;
+    const record = isPlainObject(child?.appointment) ? child.appointment : null;
+    const reported = record?.hasSuccess === true && typeof record.proxyId === 'string' && record.proxyId
+      ? record.proxyId
+      : isPlainObject(child?.progress)
+        ? child.progress.appointmentProxy
+        : null;
     if (typeof reported === 'string' && reported && appointmentProxies.includes(reported) !== true) {
       appointmentProxies.push(reported);
     }
   }
+
 
   return {
     children: counts,
@@ -622,13 +644,15 @@ export function mergeProgress(previous, incoming) {
   const total = report.total ?? prev.total ?? null;
 
   /**
-   * A CARRIER UPDATE — the payload reported ONLY which proxy holds the appointment.
+   * AN APPOINTMENT-ONLY REPORT IS NOT A BANNER.
    *
-   * `Flow` sends the field beside the step that created it, and again after a repair that re-created the appointment.
-   * It is not a banner: carrying it must not blank the status, the message or the step list the operator is reading.
+   * `Flow` sends the appointment's own fields beside the step that produced them, and again after a repair or a
+   * rotation. Such a report carries no status, no message, no numbers and no step list, so merging it as a banner
+   * would blank the status and the message the operator is reading. It therefore changes NOTHING here: the
+   * appointment is the local server's own record (`session/appointment.js`), and the only thing this merge keeps is
+   * the LEGACY id (`appointmentProxy`), which an older payload sends alone and a card may still fall back to.
    */
-  const carrier =
-    typeof report.appointmentProxy === 'string' &&
+  const appointmentOnly =
     report.status === null &&
     report.message === null &&
     report.audio === null &&
@@ -638,7 +662,12 @@ export function mergeProgress(previous, incoming) {
     report.outcome === null &&
     report.stopped !== true &&
     !Array.isArray(report.steps);
-  if (carrier) return { ...prev, appointmentProxy: report.appointmentProxy };
+  if (appointmentOnly) {
+    return typeof report.appointmentProxy === 'string'
+      ? { ...prev, appointmentProxy: report.appointmentProxy }
+      : { ...prev };
+  }
+
 
   const next = {
     status: report.status ?? null,

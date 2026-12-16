@@ -654,6 +654,32 @@ the client; the id is the route's own (a session can only be asked about itself)
 only when the browser refuses the clipboard, so it can still be selected by hand. A session that runs
 direct has no row and says so.
 
+**The APPOINTMENT'S proxy is a different row, and it is a different fact.** `Proxy` is where the browser
+goes out NOW — a rotation changes it. `Appointment proxy` is the egress a CONFIRMED booking went out
+through, and the local server keeps it as its own record (`src/session/appointment.js`, migration 23,
+`session.appointment`), not as a progress field:
+
+- **Written only by a confirmed booking.** `progress.appointmentResult` decides what a report may do:
+  `created` establishes the successful proxy, `existing` only corroborates one already held, and
+  `failed`/`pending` touch the ATTEMPT and nothing else — so a failed attempt (or a freshly rotated
+  candidate) never replaces the value, and a delayed report cannot move the card backwards.
+- **Per authenticated account.** The record names the main session, the member session, the profile and
+  the account the payload reported; the main session aggregates one entry PER ACCOUNT
+  (`groupStatus(id).appointments`), and names the one the card's headline describes (a member being
+  processed now, else the group's own profile, else the most recent). A member that reported more
+  recently never displaces another account's record.
+- **Masked in every snapshot, exact on one route.** The snapshot carries `appointment.proxy` with the
+  credentials masked (`http://user:•••@host:8080`), the id, the appointment reference, the account, the
+  usage instant and the attempt. The EXACT string is `GET /api/sessions/:id/appointment-proxy` —
+  `no-store`, owner-authenticated, about that session's own booking, and (with `/proxy` above) the only
+  other route that answers a credential. It stays answerable after the proxy record is edited or
+  deleted, because the string was resolved and stored when the payload reported the booking.
+- **Updated in place.** The value rides the `session.progress` frame (`appointment` beside `progress`),
+  and the cards re-fill that one cell — the field list is rebuilt only when the row appears or
+  disappears, so a copy control and a focused button survive a rotation.
+- **Nothing is invented.** A session with no confirmed booking answers `no_appointment_proxy` (409) and
+  shows `not reported` (parent card) or no row at all (session card).
+
 ### Parent cards (one batch, many children)
 
 A parent card is `public/js/components/session-group.js`, driven by `POST /api/session-groups/:id/start`,

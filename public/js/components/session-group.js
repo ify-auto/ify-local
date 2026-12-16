@@ -34,6 +34,7 @@ import { badge, el, setBusy } from '../core/ui.js';
 import { cardFields, cardShell, setCardProgress } from './card-shell.js';
 import { actionButton } from './form.js';
 import { groupProgressRegion, teamStepsRegion } from './progress.js';
+import { accountLabel, fmtTime } from '../core/format.js';
 
 /** The summary states a parent may report, with the word and the tone of each. */
 export const GROUP_STATES = Object.freeze({
@@ -130,9 +131,13 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     failed: textNode('session-group-value'),
     profile: textNode('session-group-value'),
     proxy: textNode('session-group-value'),
-    /** The proxy that holds the appointment(s) the children reported — see `render()`. */
-    appointmentProxy: textNode('session-group-value')
+    /**
+     * THE PROXY THAT CREATED THE APPOINTMENT(S) — a CELL, not a line of text: the masked address, the Copy control
+     * and the account it belongs to (see `renderAppointments`).
+     */
+    appointmentProxy: el('div', { class: 'session-group-value session-appointment-cell' })
   };
+
 
   // SEVEN FACTS, IN TWO COLUMNS. Each pair stays a label-over-value stack (the shared card contract), and the
   // two columns are what keeps a summary SHORT while it carries more facts than a session card does.
@@ -256,31 +261,24 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     valueNodes.failed.title = summary.completed > 0 ? `${summary.completed} completed` : '';
 
     /**
-     * THE PROXY THAT HOLDS THE ACTIVE APPOINTMENT — the SERVER's aggregate, with the children as a fallback.
+     * THE PROXY THAT HOLDS THE ACTIVE APPOINTMENT — the SERVER's per-account aggregate, with the children as a
+     * fallback.
      *
      * An appointment belongs to the egress that created it, and the payload keeps that appointment across rotations
-     * and says which proxy holds it. The authoritative value is the main session's own `progress.appointmentProxy`
-     * (`groupStatus().progress`, computed by the server from every child record it holds — including the stored rows
-     * of children this page never received a snapshot for), so a group whose appointment predates the page, or whose
-     * child is no longer loaded, still answers. The children's own reports are the fallback for the moment between a
-     * child's report and the next aggregate.
+     * and says which proxy holds it. The authoritative answer is the main session's own `appointments`
+     * (`groupStatus().appointments`, computed by the server from every child record it holds — including the stored
+     * rows of children this page never received a snapshot for), so a group whose appointment predates the page, or
+     * whose child is no longer loaded, still answers.
      *
-     * `not reported` is therefore printed only when NOTHING knows: no aggregate value, and no child that reported one.
+     * IT IS PER ACCOUNT. The headline entry is chosen by the SERVER (`appointments.current`: a running member, then
+     * the group's own profile, then the most recent), so a member that merely reported more recently can never
+     * displace another account's record. `not reported` is therefore printed only when NOTHING knows: no success and
+     * no attempt in the aggregate, and no legacy carrier on any child.
      */
-    const holders = [
-      ...new Set(
-        [
-          view.group?.progress?.appointmentProxy,
-          ...view.children.map((child) => child?.progress?.appointmentProxy)
-        ].filter((one) => typeof one === 'string' && one)
-      )
-    ];
-    valueNodes.appointmentProxy.textContent = holders.length === 0 ? 'not reported' : holders.join(' · ');
-    valueNodes.appointmentProxy.title = holders.length === 0
-      ? 'no payload has reported the proxy that created an appointment'
-      : `the appointment${holders.length > 1 ? 's' : ''} this group holds ${holders.length > 1 ? 'were' : 'was'} created through ${holders.join(', ')}`;
+    renderAppointments();
 
     for (const name of Object.keys(GROUP_STATES)) card.classList.toggle(`is-${name}`, name === summary.state);
+
     card.classList.toggle('has-winner', Boolean(view.group?.winner));
 
     // THE BADGE SAYS THE SAME THING THE CARD'S OWN CLASS DOES — one state, two readers (the eye and the tooltip).
@@ -331,6 +329,118 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     const steps = Array.isArray(team?.steps) ? team.steps : [];
     return `${team?.state ?? ''}|${team?.waiting ?? ''}|` +
       steps.map((step) => `${step.id}:${step.state}:${step.presentation?.key ?? ''}:${step.needs ?? ''}`).join(',');
+  }
+
+  /** The stamp of the LAST appointment cell this card drew, so an unchanged one is never re-rendered. */
+  let appointmentStamp = null;
+
+  /**
+   * THE APPOINTMENT-PROXY CELL of the main session.
+   *
+   * WHAT IT SHOWS, and in which order of authority:
+   *
+   *   1. `group.appointments.current` — the SERVER's per-account answer (a running member's success, else the group's
+   *      own profile, else the most recent): the masked proxy, its Copy control, when it was last used successfully
+   *      and WHICH ACCOUNT it belongs to. This is the entry an operator copies and acts on.
+   *   2. the other accounts' successes as one additional line, so a group working several profiles stays explicit
+   *      about all of them — never merged into one value, and never borrowed across accounts.
+   *   3. the legacy carriers (`progress.appointmentProxy`) of the group and its children, for a payload that reports
+   *      only an id;
+   *   4. `not reported` — in words, and only when nothing at all is known.
+   *
+   * The Copy control names the MEMBER session that holds the appointment, so the request is always about the account
+   * the value belongs to (`GET /api/sessions/<member>/appointment-proxy`, exact and `no-store`).
+   */
+  function renderAppointments() {
+    const appointments = view.group?.appointments ?? null;
+    const current = appointments?.current ?? null;
+    const byProfile = Array.isArray(appointments?.byProfile) ? appointments.byProfile : [];
+    const holders = [
+      ...new Set(
+        [
+          view.group?.progress?.appointmentProxy,
+          ...view.children.map((child) => child?.progress?.appointmentProxy)
+        ].filter((one) => typeof one === 'string' && one)
+      )
+    ];
+
+    const others = current
+      ? byProfile.filter(
+          (entry) =>
+            entry.hasSuccess === true &&
+            entry.proxyId &&
+            !(entry.sessionId === current.sessionId && entry.proxyId === current.proxyId)
+        )
+      : [];
+
+    const stamp = JSON.stringify({ current, holders });
+    if (stamp === appointmentStamp) return;
+    appointmentStamp = stamp;
+
+    const nodes = [];
+    if (current) {
+      const shown = current.proxy || current.proxyId || '';
+      const copy =
+        view.handlers.copyAppointmentProxy && current.sessionId
+          ? el('button', {
+              class: 'session-proxy-copy session-appointment-copy',
+              type: 'button',
+              text: 'Copy',
+              title: 'copy the exact proxy that created this account’s appointment',
+              onclick: () => view.handlers.copyAppointmentProxy?.({ id: current.sessionId }, current)
+            })
+          : '';
+      nodes.push(
+        el(
+          'div',
+          { class: 'session-appointment-line' },
+          el('span', {
+            class: 'session-appointment-proxy',
+            text: shown,
+            /**
+             * IT NAMES ITS ACCOUNT. The tooltip is where the full identity lives when the line is short: who booked,
+             * through which proxy id, and which appointment it produced.
+             */
+            title:
+              `the appointment of ${accountLabel(current.account)} was created through ${current.proxyId}` +
+              (current.appointment?.id ? ` (appointment ${current.appointment.id})` : '')
+          }),
+          copy
+        )
+      );
+      const meta = [];
+      if (current.usedAt) meta.push(`Last successful use: ${fmtTime(current.usedAt)}`);
+      meta.push(`Account: ${accountLabel(current.account)}`);
+      nodes.push(el('div', { class: 'session-appointment-meta', text: meta.join(' \u00b7 ') }));
+
+      if (others.length > 0) {
+        nodes.push(
+          el('div', {
+            class: 'session-appointment-meta',
+            text: `+${others.length} other account${others.length === 1 ? '' : 's'}: ` +
+              others.map((entry) => `${entry.proxy || entry.proxyId} (${accountLabel(entry.account)})`).join(' \u00b7 '),
+            title: 'each account keeps its own appointment proxy; the value above belongs to the account named'
+          })
+        );
+      }
+    } else if (holders.length > 0) {
+      // THE LEGACY CARRIER: an id the payload reported, with no account attached. Shown as what it is.
+      nodes.push(el('span', { class: 'session-appointment-proxy', text: holders.join(' \u00b7 ') }));
+    } else {
+      const pending = byProfile.filter((entry) => entry.attempt).length;
+      nodes.push(
+        el('span', {
+          class: 'session-appointment-none',
+          text: pending > 0 ? 'no successful booking yet' : 'not reported',
+          title:
+            pending > 0
+              ? 'an attempt was reported, and no appointment was confirmed through it'
+              : 'no payload has reported the proxy that created an appointment'
+        })
+      );
+    }
+
+    valueNodes.appointmentProxy.replaceChildren(...nodes);
   }
 
   /**

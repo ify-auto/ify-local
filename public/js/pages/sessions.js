@@ -513,6 +513,9 @@ export default {
           changeProxy: openProxyChange,
           // THE EGRESS ROW: the card shows an address, and this is the one thing that asks for the credential.
           copyProxy,
+          // THE APPOINTMENT'S OWN EGRESS: the exact proxy the payload used, from the booking route.
+          copyAppointmentProxy,
+
           // THE PAYLOAD'S OWN BUTTON: the page sends the id back and lets the payload decide.
           action: runPayloadAction
         }
@@ -562,6 +565,9 @@ export default {
           remove: (target) => deleteGroup(target),
           manage: (target) => openManage(target),
           open: (target) => openCompletedChild(target),
+          // THE MAIN CARD'S COPY: it always names the MEMBER that holds the account's appointment.
+          copyAppointmentProxy,
+
           // THE OPERATOR'S HALF OF `action_required`: the server hands the SAME step back to the workflow.
           resume: (target, step) => resumeGroupStep(target, step)
         }
@@ -938,6 +944,52 @@ export default {
       } catch {
         // A clipboard the browser refuses is not a failed copy: show the row, it stays selectable.
         toast('proxy row', row.line, 'warning');
+      }
+      return row;
+    }
+
+    /**
+     * THE PROXY THAT CREATED THE APPOINTMENT — the EXACT string, from the one route that answers it.
+     *
+     * The card shows the MASKED address the server put in the snapshot; the credential is only ever handed over here,
+     * for the session the value belongs to (the member that actually booked), and the answer is `no-store`. Copying
+     * is a convenience on the value, so a refusal is reported in words and never as a silent no-op.
+     */
+    async function copyAppointmentProxy(session) {
+      const id = session?.id;
+      if (!id) return null;
+
+      let row = null;
+      try {
+        row = await api.get(`/api/sessions/${seg(id)}/appointment-proxy`);
+      } catch (error) {
+        toast(
+          'the appointment proxy was not copied',
+          error?.name === 'NetworkError' ? 'the local runtime did not answer' : error?.message ?? '',
+          'error',
+        );
+        return null;
+      }
+
+      if (row?.ok !== true || !row.proxy) {
+        toast(
+          'no appointment proxy to copy',
+          row?.message ?? 'no confirmed booking has been reported for this session yet',
+          'warning',
+        );
+        return row;
+      }
+
+      try {
+        await navigator.clipboard.writeText(row.proxy);
+        toast(
+          'appointment proxy copied',
+          'the exact proxy the payload used is on your clipboard',
+          'success',
+        );
+      } catch {
+        // A clipboard the browser refuses is not a failed copy: show the row, it stays selectable.
+        toast('appointment proxy', row.proxy, 'warning');
       }
       return row;
     }

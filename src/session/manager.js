@@ -19,6 +19,9 @@ import { createBrowserRuntime } from '../browser/runtime.js';
 import { createSessionController } from './controller.js';
 import { AutomationSession } from './session.js';
 import { groupProgress, isCompleteSuccess, normalizeProgress } from './progress.js';
+import { groupAppointments, normalizeAppointment, appointmentView } from './appointment.js';
+
+
 import {
   assignmentForStep,
   applyAuthReport,
@@ -399,8 +402,25 @@ export class SessionManager {
     const normalized = normalizeProgress(data);
     if (normalized.ok !== true) return normalized;
 
-    return session.setProgress(normalized.progress, { executionId: runId });
+    /**
+     * THE APPOINTMENT'S OWN FIELDS TRAVEL ON THE SAME EVENT.
+     *
+     * A payload reports the proxy it used for a successful booking on its progress stream (the existing carrier),
+     * so the local server reads them here with their OWN rules (`session/appointment.js`) and hands the result to
+     * the session that owns the document. The appointment is not a step: a malformed one is answered as a refusal
+     * BESIDE the accepted progress, so a bad result word never costs the step report the operator is reading.
+     */
+    const appointment = normalizeAppointment(data);
+    const result = session.setProgress(normalized.progress, {
+      executionId: runId,
+      appointment: appointment.ok === true ? appointment.report : null
+    });
+    if (appointment.ok !== true && appointment.error !== 'no_appointment') {
+      return { ...result, appointment: { ok: false, error: appointment.error, message: appointment.message } };
+    }
+    return result;
   }
+
 
   /**
    * Creates a session. It does NOT open a browser: a session is configured first and started when the
@@ -890,6 +910,10 @@ export class SessionManager {
         progress: record.progress ?? null,
         // ...and any cooldown the site imposed, so a restart does not turn a wait into a fresh attempt.
         blockedUntil: record.blockedUntil ?? null,
+        // ...and the appointment proxy it already reported: the egress that created the account's appointment
+        // survives a restart exactly as the progress record does.
+        appointment: record.appointment ?? null,
+
         defaultTarget: this.#defaultTarget,
         /**
          * THE GROUP RULE'S ONE INPUT. The session reports a completed workflow; the registry decides what that
@@ -1102,6 +1126,45 @@ export class SessionManager {
     const session = this.get(id);
     if (!session) return refusal('unknown_session', 'that session does not exist');
     return session.proxyRow();
+  }
+
+  /**
+   * THE PROXY THAT CREATED ONE SESSION'S APPOINTMENT, for the operator's clipboard (the EXACT string).
+   *
+   * The session owns both facts this needs — the record and the egress the payload used — so the manager is a name
+   * lookup, exactly like `proxyRow()`. The routes that serve it are the ONLY callers: the member session's own copy
+   * control, and the main session's (which names the MEMBER that holds the account's appointment, never a
+   * group-wide guess).
+   */
+  appointmentProxyRow(id) {
+    const session = this.get(id);
+    if (session) return session.appointmentProxyRow();
+
+    /**
+     * A CHILD THIS PROCESS HAS NOT LOADED — a session that was stopped before a restart. Its stored record is the
+     * same authority, so the answer is built from the row rather than refused: a reloaded page must still be able
+     * to copy the proxy that created the appointment it shows.
+     */
+    const row = store.get(id);
+    if (!row) return refusal('unknown_session', 'that session does not exist');
+    const record = row.appointment;
+    if (!record || record.hasSuccess !== true || (!record.proxyId && !record.proxy)) {
+      return refusal('no_appointment_proxy', 'no confirmed appointment proxy has been reported for this session');
+    }
+    return {
+      ok: true,
+      sessionId: row.id,
+      groupId: row.groupId ?? null,
+      proxyId: record.proxyId ?? null,
+      proxy: record.proxy ?? record.proxyId ?? null,
+      masked: appointmentView(record)?.proxy ?? null,
+      appointment: record.appointment ?? null,
+      account: record.account ?? null,
+      result: record.result ?? null,
+      usedAt: record.usedAt ?? null,
+      updatedAt: record.updatedAt ?? null,
+      stored: true
+    };
   }
 
   /**
@@ -2515,7 +2578,14 @@ export class SessionManager {
         busy: false,
         transition: null,
         progress: row.progress ?? null,
+        /**
+         * THE APPOINTMENT-PROXY RECORD of a child this process has not loaded, in the SAME VIEW a live session
+         * answers. The stored record is kept exactly so a card can name the egress after a restart; converting it
+         * here means the parent's aggregate and the copy route never depend on the child being live.
+         */
+        appointment: appointmentView(row.appointment),
         error: row.error ?? null,
+
         blockedUntil: row.blockedUntil ?? null,
         createdAt: row.createdAt,
         startedAt: row.startedAt,
@@ -2582,6 +2652,18 @@ export class SessionManager {
        * and `percent` is `null` until there is a denominator — no percentage is ever invented.
        */
       progress: groupProgress(children),
+      /**
+       * THE APPOINTMENTS THIS GROUP HOLDS, PER AUTHENTICATED ACCOUNT.
+       *
+       * `progress.appointmentProxy` above is kept for the surfaces that already read it, but it is a bare id and
+       * says nothing about WHICH account it belongs to. This is the complete answer: one entry per member that
+       * reported a success (or only an attempt), each naming its own session, profile, account, proxy and
+       * appointment, plus `current` — the entry the main session's card must describe, chosen by
+       * `groupAppointments` (a running member, then the group's own profile, then the most recent). A later failure
+       * on another member can therefore never displace an account's own record.
+       */
+      appointments: groupAppointments(children, { localProfileId: record.localProfileId ?? null }),
+
       /**
        * THE MAIN SESSION'S TEAM — the shared workflow, as the server sees it: every step's own state and the WORD a
        * card may print for it (`presentation`), the members' authentication lifecycle, and which steps are retrying,
@@ -3259,7 +3341,13 @@ export class SessionManager {
     if (!group || !group.progress) return false;
 
     const progress = group.progress;
-    const fingerprint = `${progress.status}|${progress.current}/${progress.total}|${JSON.stringify(progress.steps)}|${progress.appointmentProxy ?? ''}|${group.team?.state ?? ''}|${JSON.stringify(group.team?.actionRequired ?? null)}`;
+    /**
+     * THE FINGERPRINT INCLUDES THE APPOINTMENTS, so the moment a member's booking report changes the value the main
+     * session card shows, the parent frame is announced. Without it a new successful proxy would be stored and never
+     * pushed — the card would only catch up on the next step of some other member.
+     */
+    const fingerprint = `${progress.status}|${progress.current}/${progress.total}|${JSON.stringify(progress.steps)}|${progress.appointmentProxy ?? ''}|${JSON.stringify(group.appointments?.current ?? null)}|${JSON.stringify(group.appointments?.byProfile ?? [])}|${group.team?.state ?? ''}|${JSON.stringify(group.team?.actionRequired ?? null)}`;
+
     if (this.#groupProgressSeen.get(key) === fingerprint) return false;
     this.#groupProgressSeen.set(key, fingerprint);
 

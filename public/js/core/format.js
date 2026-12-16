@@ -176,3 +176,18 @@ export function short(value, length = 16) {
   if (!value2) return '\u2014';
   return value2.length > length ? `${value2.slice(0, length)}\u2026` : value2;
 }
+
+/**
+ * WHICH ACCOUNT an appointment-proxy record belongs to, as a card names it.
+ *
+ * The server attributes every appointment to the profile the session is bound to (`account.profileId` /
+ * `account.localProfileId`) and carries the address the payload reported, when it named one. A record with none of
+ * them describes the profile the operator is signed in as, and says exactly that instead of looking blank.
+ */
+export function accountLabel(account) {
+  if (!account || typeof account !== 'object') return 'current authenticated profile';
+  if (typeof account.email === 'string' && account.email) return account.email;
+  if (typeof account.localProfileId === 'string' && account.localProfileId) return account.localProfileId;
+  if (typeof account.profileId === 'string' && account.profileId) return account.profileId;
+  return 'current authenticated profile';
+}

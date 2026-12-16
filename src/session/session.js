@@ -31,6 +31,7 @@ import { cooldownFor, isSiteRefusal } from '../browser/signals.js';
 import { credentialLine } from '../proxy/index.js';
 import { OBSERVED } from './observer.js';
 import { isCompleteSuccess, mergeProgress } from './progress.js';
+import { appointmentView, mergeAppointment } from './appointment.js';
 
 /** Structured refusals. Lowercase, like every other controller in this client. */
 export const SESSION_ERRORS = Object.freeze({
@@ -175,6 +176,15 @@ export class AutomationSession {
    */
   #progress = null;
   /**
+   * THE APPOINTMENT PROXY RECORD — the egress that actually created THIS account's appointment.
+   *
+   * A DIFFERENT FACT from `#proxyId` (the egress assigned right now) and from `#progress` (what each step did):
+   * it is written only by a booking report the payload confirmed, it survives rotations, failures and the end of
+   * the run, and it is PERSISTED with the session so a card after a repaint or a restart still answers. The merge
+   * rules are `session/appointment.js`'s; this class only owns where it lives and when a surface is told.
+   */
+  #appointment = null;
+  /**
    * THE SITE'S COOLDOWN: the instant before which this session must not navigate again, or null.
    *
    * A portal that answers "unusual activity detected" is counting requests, and the one thing that turns a
@@ -260,6 +270,9 @@ export class AutomationSession {
      * repaint/restart shows exactly the state the payload last reported.
      */
     progress = null,
+    /** THE SAVED APPOINTMENT-PROXY record of this session, from its row (or null). */
+    appointment = null,
+
     /** THE SAVED COOLDOWN of this session, from its row (an ISO instant, or null). */
     blockedUntil = null,
     defaultTarget = () => null,
@@ -296,6 +309,9 @@ export class AutomationSession {
     this.#createdAt = typeof createdAt === 'string' && createdAt ? createdAt : this.#iso();
     this.#startedAt = typeof startedAt === 'string' && startedAt ? startedAt : null;
     this.#progress = progress !== null && typeof progress === 'object' && !Array.isArray(progress) ? progress : null;
+    this.#appointment =
+      appointment !== null && typeof appointment === 'object' && !Array.isArray(appointment) ? appointment : null;
+
     this.#blockedUntil = typeof blockedUntil === 'string' && blockedUntil ? blockedUntil : null;
     this.#updatedAt = this.#iso();
     this.#persist();
@@ -1393,6 +1409,16 @@ export class AutomationSession {
        */
       progress: this.#progress,
       /**
+       * THE PROXY THAT CREATED THIS ACCOUNT'S APPOINTMENT — and the appointment it produced.
+       *
+       * `session.proxy` below is where the browser goes out NOW; a rotation changes it. THIS value is the egress
+       * the booking went out through, and it is only written by a report of a confirmed booking, so it stays put
+       * while the Proxy row moves. It is a SNAPSHOT: the exact proxy string is never carried here (only its masked
+       * form) — the copy route answers the exact value, and no list, stream frame or page ever holds it.
+       */
+      appointment: appointmentView(this.#appointment),
+
+      /**
        * WHETHER THE WHOLE WORKFLOW FINISHED SUCCESSFULLY, derived from the recorded progress by the ONE
        * definition (`progress.isCompleteSuccess`).
        *
@@ -1431,25 +1457,151 @@ export class AutomationSession {
    * @param {object} progress - a value `session/progress.js` has already normalized.
    * @param {{executionId?: string|null, at?: string|null}} [options]
    */
-  setProgress(progress, { executionId = null, at = null } = {}) {
-    if (this.#progress?.finished === true) {
-      return { ok: true, sessionId: this.id, ignored: true, progress: { ...this.#progress } };
+  setProgress(progress, { executionId = null, at = null, appointment = null } = {}) {
+    const instant = typeof at === 'string' && at ? at : this.#iso();
+    const wasFinished = this.#progress?.finished === true;
+
+    if (!wasFinished) {
+      const merged = mergeProgress(this.#progress, progress);
+      this.#progress = {
+        ...merged,
+        executionId: typeof executionId === 'string' && executionId ? executionId : this.#progress?.executionId ?? null,
+        at: instant
+      };
     }
 
-    const merged = mergeProgress(this.#progress, progress);
-    this.#progress = {
-      ...merged,
-      executionId: typeof executionId === 'string' && executionId ? executionId : this.#progress?.executionId ?? null,
-      at: typeof at === 'string' && at ? at : this.#iso()
+    /**
+     * THE APPOINTMENT IS RECORDED EVEN WHEN THE RUN IS FINISHED.
+     *
+     * Progress is the HISTORY of the run, and a finished run accepts no later step — but the appointment's proxy is
+     * a fact about the ACCOUNT's appointment, and a confirmation that arrives after the last step (a resumed page,
+     * a late booking, a stop that raced the report) must not be thrown away. The record's own rules still apply
+     * (a duplicate, a stale or a failed report changes nothing), so nothing is accepted twice or out of order.
+     */
+    const recorded = appointment ? this.#noteAppointment(appointment, { at: instant }) : null;
+    const appointmentApplied = recorded?.ok === true && recorded.applied === true;
+
+    if (!wasFinished || appointmentApplied) {
+      this.#persist();
+      // A progress update is not a LIFECYCLE change: persist it without announcing `session.updated`, so the
+      // page patches the progress row in place instead of rebuilding the card.
+      this.#emitProgress();
+      this.#noteProgress();
+    }
+    if (!wasFinished) this.#noteCompletion();
+
+    return {
+      ok: true,
+      sessionId: this.id,
+      ...(wasFinished && !appointmentApplied ? { ignored: wasFinished } : {}),
+      progress: { ...(this.#progress ?? {}) },
+      ...(recorded ? { appointment: recorded } : {})
     };
-    // A progress update is not a LIFECYCLE change: persist it without announcing `session.updated`, so the
-    // page patches the progress row in place instead of rebuilding the card.
-    this.#persist();
-    this.#emitProgress();
-    this.#noteProgress();
-    this.#noteCompletion();
-    return { ok: true, sessionId: this.id, progress: { ...this.#progress } };
   }
+  /**
+   * RECORDS WHAT THE PAYLOAD REPORTED ABOUT THE APPOINTMENT'S PROXY — without persisting or announcing.
+   *
+   * TWO VALIDATIONS, each refusing by name instead of trusting the claim:
+   *
+   *   1. THE PROXY IS ONE THIS SESSION ACTUALLY RAN THROUGH. An id that is not the applied proxy, the selected
+   *      one, or one it has already spent is not a proxy this browser used, so it cannot be the one that created
+   *      an appointment here (`proxy_not_used`). A session that runs direct accepts no proxy at all.
+   *   2. THE EXACT PROXY STRING IS RESOLVED HERE, from the proxy component, at report time — so the copy route can
+   *      answer the address the payload really used even after the record is edited or removed.
+   *
+   * The record is attributed to THIS session and THIS session's profile/account: the member session is the trusted
+   * context the bridge built, never a field the payload chose.
+   *
+   * @param {object} report - one `normalizeAppointment(...).report`
+   * @param {{at?: string|null}} [options]
+   * @returns {object} `{ ok: true, applied, duplicate, stale, established, success, appointment }` or a refusal
+   */
+  #noteAppointment(report, { at = null } = {}) {
+    if (!report || typeof report !== 'object') return { ok: true, applied: false, ignored: true };
+
+    const used = new Set([this.#appliedProxyId, this.#proxyId, ...this.#consumedProxyIds].filter(Boolean));
+    if (report.proxyId && used.has(report.proxyId) !== true) {
+      this.#log.warn('session', { step: 'appointment-proxy-refused', sessionId: this.id, proxyId: report.proxyId });
+      return refusal(
+        'proxy_not_used',
+        'that proxy is not one this session ran through, so it cannot be the one that created its appointment'
+      );
+    }
+
+    const account = {
+      profileId: this.#profileId,
+      localProfileId: this.#localProfileId,
+      email: typeof report.account === 'string' && report.account ? report.account : null
+    };
+
+    const exact =
+      report.proxyId && typeof this.#proxy.lineUrl === 'function' ? this.#proxy.lineUrl(report.proxyId) : null;
+
+    const merged = mergeAppointment(this.#appointment, report, {
+      at: at ?? this.#iso(),
+      sessionId: this.id,
+      groupId: this.#groupId,
+      account,
+      proxy: exact ?? report.proxyUrl ?? null
+    });
+    this.#appointment = merged.record;
+
+    if (merged.established === true) {
+      this.#log.info('session', {
+        step: 'appointment-proxy',
+        sessionId: this.id,
+        groupId: this.#groupId,
+        proxyId: merged.record.proxyId,
+        appointment: merged.record.appointment?.id ?? null
+      });
+    }
+
+    return {
+      ok: true,
+      applied: merged.applied,
+      duplicate: merged.duplicate,
+      stale: merged.stale,
+      established: merged.established,
+      success: merged.success,
+      appointment: appointmentView(this.#appointment)
+    };
+  }
+
+  /**
+   * THE EXACT PROXY STRING that created this account's appointment, for the operator's clipboard.
+   *
+   * THE ONE ACCESSOR THAT ANSWERS A CREDENTIAL, in the URL form the payload used
+   * (`scheme://user:pass@host:port`) — the same narrow contract `proxyRow()` has for the session's own egress.
+   * The route that serves it (`GET /api/sessions/:id/appointment-proxy`) is owner-authenticated and `no-store`,
+   * and nothing here is logged. A record whose proxy the server could not resolve answers the id alone, so a
+   * surface can say what it knows instead of pretending to have a line.
+   */
+  appointmentProxyRow() {
+    const record = this.#appointment;
+    if (!record || record.hasSuccess !== true || (!record.proxyId && !record.proxy)) {
+      return refusal('no_appointment_proxy', 'no confirmed appointment proxy has been reported for this session');
+    }
+    return {
+      ok: true,
+      sessionId: this.id,
+      groupId: this.#groupId,
+      proxyId: record.proxyId ?? null,
+      /**
+       * THE EXACT STRING. `proxy` is what the server resolved at report time; a record that only ever carried an
+       * id falls back to the id, which is the only thing known.
+       */
+      proxy: record.proxy ?? record.proxyId ?? null,
+      masked: appointmentView(record)?.proxy ?? null,
+      appointment: record.appointment ?? null,
+      account: record.account ?? null,
+      result: record.result ?? null,
+      usedAt: record.usedAt ?? null,
+      updatedAt: record.updatedAt ?? null
+    };
+  }
+
+
+
 
   /**
    * TELLS THE REGISTRY that this session's progress moved, so a main session's aggregate is refreshed.
@@ -1543,6 +1695,12 @@ export class AutomationSession {
         type: OBSERVED.progress,
         sessionId: this.id,
         progress: this.#progress,
+        /**
+         * THE APPOINTMENT RIDES THE SAME FRAME. A surface patches one session record, so the value it shows for
+         * "the proxy that created the appointment" must arrive with the report that changed it — never through a
+         * second channel that could be missed or applied in a different order.
+         */
+        appointment: appointmentView(this.#appointment),
         silent: silent === true,
         session: this.status()
       });
@@ -1681,7 +1839,9 @@ export class AutomationSession {
         stoppedAt: this.#stoppedAt,
         error: this.#error,
         progress: this.#progress,
+        appointment: this.#appointment,
         blockedUntil: this.#blockedUntil
+
       });
     } catch (error) {
       this.#log.problem('session', { step: 'persist', message: error?.message ?? String(error) });

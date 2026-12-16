@@ -2334,13 +2334,56 @@ table.table tbody tr:hover td {
 }
 
 /* THE EGRESS THAT MADE THE APPOINTMENT — a fact of its own, and the reason a rotation is safe to watch: the
-   address here stays put while the Proxy row above moves. It reads as an ID the payload reported, so it is
-   monospaced and never wrapped mid-token. */
+   address here stays put while the Proxy row above moves. It reads as the proxy the payload really used, so it is
+   monospaced, never wrapped mid-token, and clipped with an ellipsis (the tooltip carries the whole value). */
+.session-appointment-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.session-appointment-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
 .session-appointment-proxy {
+  min-width: 0;
+  overflow: hidden;
   font-family: var(--font-mono, monospace);
   font-size: 11px;
   color: var(--muted);
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* WHEN IT WAS LAST USED SUCCESSFULLY, AND WHICH ACCOUNT IT BELONGS TO — secondary, and never the headline. */
+.session-appointment-meta {
+  color: var(--subtle);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+/* AN ATTEMPT THAT DID NOT PRODUCE THE APPOINTMENT — named under the success it did not replace. */
+.session-appointment-attempt {
+  color: var(--warning, var(--warning));
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.session-appointment-attempt.is-pending {
+  color: var(--muted);
+}
+
+/* NOTHING REPORTED YET — a state in words, never a fabricated proxy. */
+.session-appointment-none {
+  color: var(--subtle);
+  font-size: 10px;
+  font-style: italic;
 }
 
 /* THE COPY CONTROL beside the egress: a quiet text button, because the field is a VALUE and this is a

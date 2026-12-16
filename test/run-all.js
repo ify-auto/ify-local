@@ -78,6 +78,9 @@ export const SUITES = Object.freeze([
   // INSTANT + SMOOTH UPDATES: the store notifies only real changes, and a card keeps its DOM.
   { name: 'unit/live-update', file: 'unit/live-update.test.js', group: 'unit' },
   { name: 'unit/session-progress', file: 'unit/session-progress.test.js', group: 'unit' },
+  // THE APPOINTMENT PROXY: the egress that actually created the account's appointment, per account.
+  { name: 'unit/session-appointment', file: 'unit/session-appointment.test.js', group: 'unit' },
+
   { name: 'unit/progress-group', file: 'unit/progress-group.test.js', group: 'unit' },
   { name: 'unit/events-dispatch', file: 'unit/events-dispatch.test.js', group: 'unit' },
   { name: 'unit/card-shell', file: 'unit/card-shell.test.js', group: 'unit' },
@@ -139,6 +142,9 @@ export const SUITES = Object.freeze([
   // THE GOOGLE CONSOLE BROWSER, IN REAL CHROME: launch, reuse, mutex, external closure, reset/sign-out.
   { name: 'integration/console-browser', file: 'integration/console-browser.test.js', group: 'integration' },
   { name: 'integration/sessions-browser-ui', file: 'integration/sessions-browser-ui.test.js', group: 'integration' },
+  // THE APPOINTMENT-PROXY SECTION, IN REAL CHROME: masked value, account, attempt, copy and the in-place update.
+  { name: 'integration/appointment-proxy-ui', file: 'integration/appointment-proxy-ui.test.js', group: 'integration' },
+
   { name: 'integration/profiles-page', file: 'integration/profiles-page.test.js', group: 'integration' },
   // THE `datetime` FIELD IN A REAL BROWSER: the picker a declaration produces, and what Update sends.
   { name: 'integration/datetime-field', file: 'integration/datetime-field.test.js', group: 'integration' },

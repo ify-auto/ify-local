@@ -1312,6 +1312,31 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
     }
   });
 
+  /**
+   * THE PROXY THAT CREATED THIS ACCOUNT'S APPOINTMENT — the exact string the payload used.
+   *
+   * THE SECOND (and last) ROUTE THAT CARRIES A PROXY PASSWORD, with the same narrow contract as the egress row
+   * above: the id is the route's own, the answer is about THAT session's own successful booking, it is `no-store`,
+   * and nothing here is logged. The value is the one the local server resolved when the payload reported the
+   * booking — so it stays answerable after the proxy record is edited or removed — and it is what the card's Copy
+   * control puts on the clipboard. Every snapshot, list and stream frame keeps showing the MASKED form.
+   *
+   * A session with no successful appointment proxy is a 409 naming the fact (`no_appointment_proxy`), never an
+   * invented line.
+   */
+  server.get('/api/sessions/:id/appointment-proxy', (req, res, next) => {
+    try {
+      const row = app.sessions.appointmentProxyRow(req.params.id);
+      if (row.ok !== true) {
+        return res.status(row.error === 'unknown_session' ? 404 : 409).json(row);
+      }
+      res.set('Cache-Control', 'no-store');
+      res.json(row);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   server.post('/api/sessions/:id/start', async (req, res, next) => {
     try {
       const url = typeof req.body?.url === 'string' && req.body.url.trim() ? req.body.url.trim() : null;

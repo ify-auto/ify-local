@@ -1618,6 +1618,20 @@ export function createProxyController({ sessionActive = () => false, log = null,
     line(id) {
       const record = byId(id);
       return record ? credentialLine(record) : null;
+    },
+
+    /**
+     * THE SAME ROW, IN THE URL FORM — `scheme://user:pass@host:port`.
+     *
+     * The form a payload itself used as its egress (`toLine`), which is what "copy the exact proxy the payload used"
+     * means. It carries the credential, so it obeys the SAME narrow contract as `line(id)`: the only caller is a
+     * session's appointment-proxy row (`session.appointmentProxyRow()`), served by the owner-authenticated,
+     * `no-store` copy route. It is stored with the appointment record at report time, so the address survives the
+     * record being edited or removed afterwards.
+     */
+    lineUrl(id) {
+      const record = byId(id);
+      return record ? toLine(record) : null;
     }
   };
 }
