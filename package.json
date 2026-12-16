@@ -1,6 +1,6 @@
 {
   "name": "ify-local",
-  "version": "1.0.0",
+  "version": "2.3.7",
   "private": true,
   "description": "IFY local client: the local server that owns profiles, payloads, proxies and sessions, and launches the installed Google Chrome through Playwright (one persistent profile per session)",
   "type": "module",
