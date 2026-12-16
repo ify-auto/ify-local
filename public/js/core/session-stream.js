@@ -72,10 +72,10 @@ function announceConnection(next, { reconnected = false, error = null } = {}) {
 }
 
 /** Tells the frame subscribers about ONE parsed frame (the page's sound hangs off this). */
-function announceFrame(payload) {
+function announceFrame(payload, result = null) {
   for (const listener of [...frameListeners]) {
     try {
-      listener(payload);
+      listener(payload, result);
     } catch {
       // Same rule: a broken listener cannot break the transport.
     }
@@ -95,8 +95,14 @@ function onFrame(event) {
   // The server names the event in `event:`; a payload without `type` still has one (the SSE field).
   if (typeof payload.type !== 'string' || payload.type === '') payload.type = event.type;
 
-  sessionState.applyEvent(payload);
-  announceFrame(payload);
+  /**
+   * THE STATE LAYER'S ANSWER TRAVELS WITH THE FRAME. It says whether this frame CHANGED anything
+   * (`change: 'progress'` vs `'unchanged'`) and whether it was applied at all. A surface that plays a sound
+   * listens to this: a re-delivered frame — a reconnect, a buffered replay, the same report twice — is not a
+   * second event, so it must not be heard twice.
+   */
+  const result = sessionState.applyEvent(payload);
+  announceFrame(payload, result);
 }
 
 /**

@@ -18,7 +18,27 @@
 import { createBrowserRuntime } from '../browser/runtime.js';
 import { createSessionController } from './controller.js';
 import { AutomationSession } from './session.js';
-import { isCompleteSuccess, normalizeProgress } from './progress.js';
+import { groupProgress, isCompleteSuccess, normalizeProgress } from './progress.js';
+import {
+  assignmentForStep,
+  applyAuthReport,
+  authenticate,
+  beginExecution,
+  createTeam,
+  applyWorkReport,
+  memberAssignmentView,
+  memberAuthView,
+  memberOf,
+  normalizePlan,
+  planSignature,
+  releaseFor,
+  resumeStep,
+  rollbackAssignment,
+  schedule,
+  syncMembers,
+  teamView,
+  waitingReason
+} from './team.js';
 import * as store from './store.js';
 import { OBSERVED, createSessionObserver } from './observer.js';
 import { readAccount } from '../auth/account-store.js';
@@ -185,6 +205,16 @@ export class SessionManager {
    */
   #organizers = new Map();
   /**
+   * mainSessionId -> the TEAM of that main session (`session/team.js`): its plan, its shared steps, its
+   * members and its assignments.
+   *
+   * IT IS KEYED BY THE MAIN SESSION for the same reason the ledger is: the workflow belongs to the parent,
+   * not to each child. It exists only after a coordinator declared a plan — a group that declared none keeps
+   * exactly the routing behaviour it always had — and it goes when the parent's row goes. Nothing here is
+   * persisted: after a restart the plan must be declared again (see `docs/organizer-contract.md` §20).
+   */
+  #teams = new Map();
+  /**
    * sessionId -> the rotation that session has in flight (its proxy, the one it replaced, when).
    *
    * It is the LOCK and the STATE at once. A live rotation is over the moment it answers, so the entry is
@@ -194,6 +224,16 @@ export class SessionManager {
    */
   #rotations = new Map();
 
+  /**
+   * groupId → the last aggregate this registry ANNOUNCED for that parent.
+   *
+   * A payload may report the same record twice (a retried step, a re-sent banner), and each report is a real
+   * event for the child's own card. The PARENT, however, would be repainted for nothing: this keeps the last
+   * announced `steps`/`current`/`total`/`status` per group, so a duplicate progress report cannot produce a
+   * duplicate group frame. It is a cache of what was SAID, never a source of truth — the next real change
+   * recomputes the aggregate from the children.
+   */
+  #groupProgressSeen = new Map();
 
 
   constructor({
@@ -856,6 +896,8 @@ export class SessionManager {
          * means for the group (claim the winner, stop the siblings). The session never touches the group.
          */
         onCompleted: (notice) => this.#onChildCompleted(notice),
+        /** A child's progress moved: the main session's own aggregate is recomputed from it. */
+        onProgress: (notice) => this.#onChildProgress(notice),
         observer: this.#observer,
         now: this.#now,
         log: this.#log
@@ -920,7 +962,19 @@ export class SessionManager {
       if (resumed.ok !== true) return resumed;
       session = resumed.session;
     }
-    return session.start({ url });
+    const started = await session.start({ url });
+    // A MEMBER THAT REOPENED IS A NEW RUN: the team resets its authentication and releases anything the
+    // previous execution still held. A group without a plan is untouched.
+    if (started?.ok === true && known) {
+      this.#teamSync(known);
+      /**
+       * AND THE PASS RUNS NOW: a member that opened AFTER the plan was declared still has to be handed its own
+       * AUTH assignment, and the scheduler is the only thing that creates one. Without this kick a late joiner
+       * would sit at its gate until some other member happened to report.
+       */
+      this.#teamKick(known);
+    }
+    return started;
   }
 
   /**
@@ -1085,22 +1139,98 @@ export class SessionManager {
    * inventing one would be inventing a relationship the operator never created.
    *
    * WHAT IT RECORDS: the event, in arrival order, with the duplicate and staleness rules of the contract
-   * (§6). WHAT IT NEVER DOES: it does not forward, broadcast or decide. A report is a statement, and the
-   * server is not the policy — a member of the main session is (see `organizerDecision`).
+   * (§6). WHAT IT NEVER DOES: it does not forward, broadcast or decide. A report is a statement.
+   *
+   * WITH A TEAM (a plan was declared, §14), the same event is ALSO the input to the team's coordination:
+   *   - the `auth` step is every member's own gate (`authenticate`), never an assignment;
+   *   - an ordinary step must belong to an OPEN assignment THIS member holds (`not_authenticated`,
+   *     `no_assignment`, `assignment_closed`);
+   *   - the step is attempt-scoped, so a retry is not stale while a late report inside one attempt is;
+   *   - the answer carries the member's authentication, its assignment and the team view, and the scheduling
+   *     pass runs AFTER the report was applied — newly eligible work is discovered by the report itself.
    *
    * @param {string} sessionId - the trusted emitting session (the bridge's own binding)
    * @param {{event: object, executionId?: string|null}} input - the validated standard event
-   * @returns {object} the main session's own record of the event, or a named refusal
+   * @returns {Promise<object>} the main session's own record of the event, or a named refusal
    */
-  organizerReport(sessionId, { event = null, executionId = null } = {}) {
+  async organizerReport(sessionId, { event = null, executionId = null } = {}) {
     const scope = this.#organizerScope(sessionId);
     if (scope.ok !== true) return scope;
     if (!event || typeof event !== 'object' || Array.isArray(event)) {
       return refusal('invalid_event_data', 'an organizer report needs the event it is reporting');
     }
 
+    const team = this.#teams.get(scope.mainSessionId) ?? null;
     const ledger = this.#organizerLedger(scope.mainSessionId);
-    const recorded = this.#record(ledger, event, { kind: 'report' });
+    /** The step map's scope: one attempt of one step, so a retry never inherits a terminal state. */
+    let scopeKey = null;
+    let applied = null;
+
+    if (team) {
+      this.#teamSync(scope.mainSessionId);
+
+      // A DUPLICATE IS NEVER APPLIED TWICE — not even once more to the team: a repeated `fail` would spend a
+      // second retry budget, and a repeated `success` would close an attempt that no longer exists. The ledger
+      // is asked first (it holds the `from|id` keys), the event is recorded as the duplicate it is, and the
+      // team state the first arrival produced stands untouched.
+      if (ledger.seen.has(`${event.from}|${event.id}`) === true) {
+        const known = this.#record(ledger, event, { kind: 'report' });
+        return {
+          ok: true,
+          mainSessionId: scope.mainSessionId,
+          childId: scope.child.id,
+          event: { ...event },
+          accepted: known.accepted,
+          duplicate: known.duplicate,
+          stale: known.stale,
+          position: known.position,
+          step: known.step,
+          previous: known.previous,
+          children: this.#organizerRoster(scope.mainSessionId),
+          auth: memberAuthView(team, scope.child.id),
+          assignment: memberAssignmentView(team, scope.child.id),
+          team: teamView(team, { at: this.#iso() }),
+          at: this.#iso()
+        };
+      }
+
+      // A REPORT FROM A NEW EXECUTION IS A NEW RUN: the previous document's authentication and assignment
+      // are void before anything is applied, so a stale document can never mutate the current team.
+      const member = memberOf(team, scope.child.id);
+      const claim = typeof executionId === 'string' && executionId ? executionId : null;
+      if (member && claim && member.executionId && member.executionId !== claim) {
+        beginExecution(team, member.id, { executionId: claim, at: this.#iso() });
+        this.#log.info('session', {
+          step: 'organizer-new-execution',
+          sessionId: member.id,
+          mainSessionId: scope.mainSessionId,
+          executionId: claim
+        });
+        /**
+         * A NEW EXECUTION IS A NEW GATE, AND THE GATE IS AN ASSIGNMENT: the member must be handed one before it can
+         * authenticate again, or a restarted document would wait for work the server never created. The tick runs
+         * here — after the reset, before the event is applied — so a new document's first `auth` report has an
+         * assignment to resolve against.
+         */
+        await this.#teamTick(scope.mainSessionId);
+      }
+
+      if (event.step === team.plan.auth) {
+        // THE GATE IS AN ASSIGNMENT NOW: the report is resolved against the AUTH assignment this member holds, so
+        // its `running`/`success`/`fail` is scoped to one attempt of one member — and a member that was never
+        // handed its gate has nothing to report against (`auth_not_assigned`).
+        applied = applyAuthReport(team, scope.child.id, event, { executionId: claim, at: this.#iso() });
+        if (applied.ok !== true) return applied;
+        scopeKey = '#auth';
+      } else {
+        const held = assignmentForStep(team, scope.child.id, event.step);
+        if (held.assignment) scopeKey = `#${held.assignment.id}`;
+        applied = applyWorkReport(team, scope.child.id, event, { at: this.#iso() });
+        if (applied.ok !== true) return applied;
+      }
+    }
+
+    const recorded = this.#record(ledger, event, { kind: 'report', scope: scopeKey });
 
     this.#log.info('session', {
       step: recorded.duplicate ? 'organizer-duplicate' : 'organizer-report',
@@ -1115,6 +1245,18 @@ export class SessionManager {
       executionId: executionId ?? null
     });
 
+    // A DUPLICATE IS RECORDED, NEVER APPLIED TWICE: the ledger answers it with the first arrival's position,
+    // and the team state it already produced stands as it is.
+    if (team && recorded.duplicate !== true) {
+      await this.#teamTick(scope.mainSessionId);
+      /**
+       * THE MAIN SESSION IS TOLD THE WORKFLOW MOVED. A report changes the team's own step records too (a retry, a
+       * reassignment, a step that now needs a person), and a card that only heard about the CHILD would keep showing
+       * the state of the previous attempt. `#onChildProgress` is the one emitter, and it is idempotent by fingerprint.
+       */
+      this.#onChildProgress({ groupId: scope.mainSessionId });
+    }
+
     return {
       ok: true,
       mainSessionId: scope.mainSessionId,
@@ -1127,6 +1269,9 @@ export class SessionManager {
       step: recorded.step,
       previous: recorded.previous,
       children: this.#organizerRoster(scope.mainSessionId),
+      auth: team ? memberAuthView(team, scope.child.id) : null,
+      assignment: team ? memberAssignmentView(team, scope.child.id) : null,
+      team: team ? teamView(team, { at: this.#iso() }) : null,
       at: this.#iso()
     };
   }
@@ -1151,6 +1296,17 @@ export class SessionManager {
   async organizerDecision(sessionId, { to, event = null, correlates = null, requestedBy = 'payload' } = {}) {
     const scope = this.#organizerScope(sessionId);
     if (scope.ok !== true) return scope;
+
+    const team = this.#teams.get(scope.mainSessionId) ?? null;
+    if (team && team.coordinatorId !== scope.child.id) {
+      // A TEAM HAS ONE VOICE. Members report and receive assignments; only the coordinator — the member that
+      // declared the plan, which speaks for the main session — may route an instruction to a sibling.
+      return refusal(
+        'not_coordinator',
+        'only the team’s coordinator may route a decision inside a main session that declared a plan',
+        { sessionId: scope.child.id, coordinator: team.coordinatorId, mainSessionId: scope.mainSessionId }
+      );
+    }
 
     if (!event || typeof event !== 'object' || Array.isArray(event)) {
       return refusal('invalid_event_data', 'an organizer decision needs the event it carries');
@@ -1255,6 +1411,231 @@ export class SessionManager {
       position: recorded.position,
       event: { ...event },
       correlates: correlates ?? null,
+      at: this.#iso()
+    };
+  }
+
+  /**
+   * THE ONE MEMBER THE SERVER LETS DECLARE THIS MAIN SESSION'S PLAN, before any plan exists.
+   *
+   * THE ELECTION IS THE SERVER'S, and it is a fact of the roster — not of launch order, not of who reports first,
+   * and never of anything the payload claims. The designated member is the FIRST OPEN CHILD of the main session,
+   * in creation order; when none is open, the first child in creation order, so a group whose pages have not loaded
+   * yet still has exactly one answer. Ordering is (`createdAt`, `id`): total, stable across restarts, and independent
+   * of the registry's iteration order.
+   *
+   * WHY IT MATTERS: `plan` used to be first-come-first-served, so EVERY child offered the workflow and all but one
+   * were refused `not_coordinator` — a refusal a member had to recognise as "not a failure". A child that got it
+   * wrong killed its own run. With a designated member there is one offerer from the start, and the refusals that
+   * remain are genuine (a member claiming a voice that is not its own).
+   *
+   * Once a plan exists this answer is unused: the plan's own `coordinatorId` is the authority, and every other
+   * member is a member (§15).
+   */
+  #coordinatorOf(mainSessionId) {
+    const key = String(mainSessionId ?? '');
+    if (!key) return null;
+    /**
+     * CREATION ORDER IS THE STORED ROW ORDER (`created_at`, `rowid`) — the one order this server keeps for a
+     * parent's children and the one a restart preserves. A live child and a stored one therefore take their places
+     * by the SAME rule, which is why two children created in the same millisecond still have a fixed order.
+     */
+    const position = new Map(store.childrenOf(key).map((row, index) => [row.id, index]));
+    const roster = this.#childrenOf(key)
+      .filter((child) => child.state !== store.SESSION_STATES.removed && child.state !== 'removed')
+      .sort((left, right) => {
+        const lp = position.has(left.id) ? position.get(left.id) : Number.MAX_SAFE_INTEGER;
+        const rp = position.has(right.id) ? position.get(right.id) : Number.MAX_SAFE_INTEGER;
+        if (lp !== rp) return lp - rp;
+        const at = String(left.createdAt ?? '');
+        const bt = String(right.createdAt ?? '');
+        if (at !== bt) return at < bt ? -1 : 1;
+        return String(left.id) < String(right.id) ? -1 : String(left.id) > String(right.id) ? 1 : 0;
+      });
+    const open = roster.find((child) => child.open === true);
+    return (open ?? roster[0])?.id ?? null;
+  }
+
+  /**
+   * THE TEAM'S PLAN — the payload declares the shared workflow ONCE, for the whole main session.
+   *
+   * THE DECLARER IS THE SERVER'S DESIGNATED COORDINATOR (`#coordinatorOf`): the designated member's offer is
+   * accepted and recorded as the team's voice; an offer from anybody else is refused with `not_coordinator` and the
+   * id of the member that speaks for the main session, so a member never mistakes itself for the coordinator and
+   * never has to guess.
+   *
+   * THE PLAN CANNOT BE REWRITTEN. The same plan again from the coordinator is idempotent (`duplicate: true`); a
+   * different one is refused with `plan_locked`, because a plan swapped mid-run would silently reinterpret every
+   * assignment already delivered. The final objective and the shared workflow are the main session's, and a workflow
+   * is declared before the team works, not negotiated while it does.
+   *
+   * The scheduling pass runs immediately, so a team whose members already authenticated starts working
+   * without waiting for anything else.
+   *
+   * @param {string} sessionId - the trusted emitting session (the would-be coordinator)
+   * @param {{plan: object, executionId?: string|null}} input
+   * @returns {Promise<object>} the plan record, the team view and this member's assignment, or a refusal
+   */
+  async organizerPlan(sessionId, { plan = null, executionId = null } = {}) {
+    const scope = this.#organizerScope(sessionId);
+    if (scope.ok !== true) return scope;
+
+    const parsed = normalizePlan(plan);
+    if (parsed.ok !== true) return parsed;
+
+    const existing = this.#teams.get(scope.mainSessionId) ?? null;
+    if (existing) {
+      if (existing.coordinatorId !== scope.child.id) {
+        return refusal('not_coordinator', 'this main session’s plan was declared by another member', {
+          sessionId: scope.child.id,
+          coordinator: existing.coordinatorId,
+          mainSessionId: scope.mainSessionId
+        });
+      }
+      if (planSignature(existing.plan) !== planSignature(parsed.plan)) {
+        return refusal('plan_locked', 'this main session’s plan is already declared, and a plan is not rewritten mid-run', {
+          planId: existing.planId,
+          mainSessionId: scope.mainSessionId
+        });
+      }
+
+      this.#teamSync(scope.mainSessionId);
+      await this.#teamTick(scope.mainSessionId);
+      return {
+        ok: true,
+        duplicate: true,
+        mainSessionId: scope.mainSessionId,
+        planId: existing.planId,
+        coordinator: existing.coordinatorId,
+        childId: scope.child.id,
+        plan: existing.plan,
+        planDeclared: true,
+        role: existing.coordinatorId === scope.child.id ? 'coordinator' : 'member',
+        team: teamView(existing, { at: this.#iso() }),
+        assignment: memberAssignmentView(existing, scope.child.id),
+        waiting: waitingReason(existing),
+        at: this.#iso()
+      };
+    }
+
+    /**
+     * THE FIRST DECLARATION BELONGS TO THE DESIGNATED MEMBER. Any other child is answered `not_coordinator` with
+     * the id of the member that speaks for this main session — before a team exists, so nothing to synchronise.
+     */
+    const designated = this.#coordinatorOf(scope.mainSessionId);
+    if (designated && designated !== scope.child.id) {
+      this.#log.info('session', {
+        step: 'organizer-plan-refused',
+        sessionId: scope.child.id,
+        mainSessionId: scope.mainSessionId,
+        reason: 'not_coordinator',
+        coordinator: designated
+      });
+      return refusal(
+        'not_coordinator',
+        'this main session’s workflow is declared by its coordinator, not by this member',
+        { sessionId: scope.child.id, coordinator: designated, mainSessionId: scope.mainSessionId }
+      );
+    }
+
+    const team = createTeam({
+      mainSessionId: scope.mainSessionId,
+      coordinatorId: scope.child.id,
+      plan: parsed.plan,
+      at: this.#iso()
+    });
+    this.#teams.set(scope.mainSessionId, team);
+    this.#log.info('session', {
+      step: 'organizer-plan',
+      sessionId: scope.child.id,
+      mainSessionId: scope.mainSessionId,
+      planId: team.planId,
+      steps: team.plan.steps.length,
+      targets: team.plan.targets.length,
+      executionId: executionId ?? null
+    });
+
+    this.#teamSync(scope.mainSessionId);
+    await this.#teamTick(scope.mainSessionId);
+
+    return {
+      ok: true,
+      duplicate: false,
+      mainSessionId: scope.mainSessionId,
+      planId: team.planId,
+      coordinator: team.coordinatorId,
+      childId: scope.child.id,
+      plan: team.plan,
+      planDeclared: true,
+      role: 'coordinator',
+      team: teamView(team, { at: this.#iso() }),
+      assignment: memberAssignmentView(team, scope.child.id),
+      waiting: waitingReason(team),
+      at: this.#iso()
+    };
+  }
+
+  /**
+   * THE TEAM, AS ONE MEMBER MAY READ IT.
+   *
+   * A READ, and a reconciliation point: the roster is synchronised, assignments of members that closed are
+   * released, and the scheduling pass runs — so a member that asks after a restart or a reconnect sees the
+   * truth rather than a frozen picture. The answer is scoped to the caller's own main session by this method,
+   * never by the caller.
+   *
+   * A main session that has not declared a plan answers `team: null` — the group is still a plain group, and
+   * nothing here invents a workflow for it.
+   */
+  async organizerTeam(sessionId, { executionId = null } = {}) {
+    const scope = this.#organizerScope(sessionId);
+    if (scope.ok !== true) return scope;
+
+    const team = this.#teams.get(scope.mainSessionId) ?? null;
+    if (!team) {
+      /**
+       * NO PLAN YET. The answer still says everything a document needs to start correctly: whether IT is the
+       * member the server expects to declare the workflow (`role`), who that is (`coordinator`), and why nothing is
+       * running (`waiting`) — never a bare `team: null` a member has to guess about.
+       */
+      this.#teamSync(scope.mainSessionId);
+      const designated = this.#coordinatorOf(scope.mainSessionId);
+      const mine = designated !== null && designated === scope.child.id;
+      return {
+        ok: true,
+        team: null,
+        planDeclared: false,
+        role: mine ? 'coordinator' : 'member',
+        mainSessionId: scope.mainSessionId,
+        childId: scope.child.id,
+        coordinator: designated,
+        planId: null,
+        auth: null,
+        assignment: null,
+        waiting: mine ? 'plan_required' : 'plan_not_declared',
+        at: this.#iso()
+      };
+    }
+
+    this.#teamSync(scope.mainSessionId);
+    const member = memberOf(team, scope.child.id);
+    const claim = typeof executionId === 'string' && executionId ? executionId : null;
+    if (member && claim && member.executionId && member.executionId !== claim) {
+      beginExecution(team, member.id, { executionId: claim, at: this.#iso() });
+    }
+    await this.#teamTick(scope.mainSessionId);
+
+    return {
+      ok: true,
+      team: teamView(team, { at: this.#iso() }),
+      planDeclared: true,
+      role: team.coordinatorId === scope.child.id ? 'coordinator' : 'member',
+      mainSessionId: scope.mainSessionId,
+      childId: scope.child.id,
+      coordinator: team.coordinatorId,
+      planId: team.planId,
+      auth: memberAuthView(team, scope.child.id),
+      assignment: memberAssignmentView(team, scope.child.id),
+      waiting: waitingReason(team),
       at: this.#iso()
     };
   }
@@ -1379,10 +1760,48 @@ export class SessionManager {
        */
       const applied = await session.applyProxy({ force: true });
       if (applied.ok !== true) {
+        /**
+         * THE CARD NEVER NAMES AN EGRESS THE BROWSER IS NOT USING.
+         *
+         * `selectProxy(next)` has already moved this session's selection and released the previous
+         * reservation, but the relay REFUSED to take the new upstream — so the browser is still out through
+         * the old address. The selection is rolled back to the egress that is actually in force (and
+         * re-claimed for this profile, so nobody else takes it), and the refusal names the proxy that failed
+         * while the snapshot keeps showing the one that is carrying the traffic. A session that had no
+         * previous egress is put back the way it was (direct) rather than left pointing at a proxy it never
+         * reached: nothing about that is a silent move, because the relay never changed either.
+         */
+        const restored = session.selectProxy(previous && previous !== next.id ? previous : null);
+        this.#log.warn('session', {
+          step: 'proxy-rotation-rolled-back',
+          sessionId: key,
+          failed: next.id,
+          restored: previous ?? null
+        });
+        this.#emit(OBSERVED.proxy, session, {
+          proxyId: session.proxyId,
+          previous,
+          failed: next.id,
+          requestedBy,
+          reason: reason ?? null,
+          restart: 'none',
+          applied: false,
+          live: false,
+          rolledBack: previous ?? null,
+          restored: restored.ok === true
+        });
         return refusal(
           applied.error ?? 'proxy_unavailable',
           applied.message ?? 'Chrome did not accept the proxy configuration',
-          { proxyId: next.id, sessionId: key }
+          {
+            sessionId: key,
+            proxyId: next.id,
+            failedProxyId: next.id,
+            previous,
+            applied: session.proxyId,
+            restored: restored.ok === true,
+            restart: 'none'
+          }
         );
       }
 
@@ -1614,7 +2033,11 @@ export class SessionManager {
   async stop(id, { reason = 'stopped', force = false } = {}) {
     const session = this.get(id);
     if (!session) return refusal('unknown_session', 'that session does not exist');
-    return session.stop({ reason, force });
+    const stopped = await session.stop({ reason, force });
+    // A MEMBER THAT STOPPED IS RECONCILED AT THE MOMENT IT STOPPED: whatever assignment it held goes back
+    // to the shared workflow before anyone is scheduled onto it. A group without a plan is untouched.
+    if (stopped?.ok === true) this.#teamMemberChanged(session.id, { reason: 'stopped' });
+    return stopped;
   }
 
   /**
@@ -1634,6 +2057,11 @@ export class SessionManager {
     const session = this.get(key);
     const row = store.get(key);
     if (!session && !row) return refusal('unknown_session', 'that session does not exist');
+
+    // A MEMBER THAT IS BEING DELETED RELEASES ITS WORK BEFORE IT GOES, so the step it held is schedulable
+    // again while the member itself is still visible in the team's accounting.
+    this.#teamMemberChanged(key, { reason: 'removed' });
+    const teamOf = row?.groupId ?? session?.groupId ?? null;
 
     if (session) {
       const stopped = await session.stop({ reason });
@@ -1659,7 +2087,23 @@ export class SessionManager {
     // A PARENT WITH NO CHILDREN IS NOT A PARENT: the last child's removal takes the (now empty) row, so the
     // listing never carries a container that holds nothing — and a rollback's `removeGroup` is unaffected,
     // because it runs before this.
-    this.#pruneGroup(row?.groupId ?? session?.groupId ?? null);
+    const parentId = row?.groupId ?? session?.groupId ?? null;
+    const pruned = this.#pruneGroup(parentId);
+    /**
+     * A PARENT WHOSE CHILD WENT IS RE-ANNOUNCED — its roster, its counts and its PROGRESS all just changed, and
+     * the panel must not keep a total that names a session which no longer exists. `#pruneGroup` has already
+     * announced a parent that is now empty (with `removed: true`), so only a surviving one is announced here.
+     */
+    if (!pruned && parentId) {
+      const group = this.groupStatus(parentId);
+      if (group) {
+        this.#groupProgressSeen.delete(parentId);
+        this.#emit(OBSERVED.group, null, { groupId: parentId, group });
+      }
+    }
+    // THE TEAM'S ROSTER IS THE REGISTRY'S, and it just changed: a removed member becomes `removed` here, and
+    // any step it still named is schedulable again.
+    if (teamOf) this.#teamSync(teamOf);
     this.#emit(OBSERVED.removed, null, { sessionId: key });
     this.#log.info('session', { step: 'removed', sessionId: key, profileRemoved: profile.ok === true });
     return { ok: true, removed: key, profile: profile.ok === true };
@@ -1737,8 +2181,12 @@ export class SessionManager {
    *   3. a TERMINAL step state is not cleared by a later `running` report: the event is recorded and reported
    *      as STALE instead of moving the step backwards. The rule is for REPORTS only — a decision is an
    *      instruction, and a `running` decision after a terminal one is a legitimate "try again".
+   *
+   * WITH A TEAM the step key is ATTEMPT-SCOPED (`scope`, §16): `fail` then a retry then `running` are two
+   * attempts, and the second `running` is not stale. Within one attempt the sticky rule is unchanged, which is
+   * what keeps a late `running` from reopening a step that already failed.
    */
-  #record(ledger, event, { kind }) {
+  #record(ledger, event, { kind, scope = null }) {
     const key = `${event.from}|${event.id}`;
     const known = ledger.seen.get(key);
     if (known) {
@@ -1765,7 +2213,7 @@ export class SessionManager {
       return { accepted: true, duplicate: false, position, stale: false, previous: null, step: null };
     }
 
-    const stepKey = `${event.from}|${event.step}`;
+    const stepKey = `${event.from}|${event.step}${scope ?? ''}`;
     const previous = ledger.steps.get(stepKey) ?? null;
     if (previous && ORGANIZER_TERMINAL.includes(previous.status) && event.status === 'running') {
       return { accepted: true, duplicate: false, position, stale: true, previous, step: previous };
@@ -1797,6 +2245,253 @@ export class SessionManager {
   #releaseOrganizer(groupId) {
     const key = String(groupId ?? '');
     return key ? this.#organizers.delete(key) : false;
+  }
+
+  // ---- the team: one shared workflow, many members --------------------------
+
+  /**
+   * SYNCHRONISES ONE MAIN SESSION'S TEAM WITH THE REGISTRY, AND RECONCILES WHAT THAT CHANGED.
+   *
+   * THE ROSTER IS `#childrenOf` — the same answer the parent's card already shows — so team membership is
+   * never a second registry: a child exists in the team because the session manager says it exists. A child
+   * that closed becomes `unavailable`, one whose row went becomes `removed`, and either way its held work is
+   * RELEASED before anybody can be scheduled onto those steps. That is the whole reconciliation rule: close the
+   * assignment, return its unresolved steps to the shared workflow, then let the next pass decide.
+   */
+  #teamSync(mainSessionId) {
+    const team = this.#teams.get(String(mainSessionId ?? ''));
+    if (!team) return null;
+
+    const roster = this.#childrenOf(team.mainSessionId).map((child) => ({
+      id: child.id,
+      label: typeof child.label === 'string' ? child.label : '',
+      open: child.open === true
+    }));
+    const synced = syncMembers(team, roster, { at: this.#iso() });
+
+    for (const member of team.members.values()) {
+      if (member.open === true) continue;
+      if (member.assignmentId === null) continue;
+      const reason = member.state === 'removed' ? 'removed' : member.state === 'stopped' ? 'stopped' : 'unavailable';
+      releaseFor(team, member.id, { reason, at: this.#iso() });
+      this.#log.info('session', {
+        step: 'organizer-assignment-released',
+        sessionId: member.id,
+        mainSessionId: team.mainSessionId,
+        reason
+      });
+    }
+
+    return synced;
+  }
+
+  /**
+   * ONE SCHEDULING PASS, AND THE DELIVERIES IT PRODUCED.
+   *
+   * The server — not a child — gives out work: `schedule` applies the plan's dependencies, exclusivity and
+   * seats, and every assignment it creates is DELIVERED into the owning member's document as
+   * `organizer / assignment`. An assignment whose document could not be reached is TAKEN BACK
+   * (`rollbackAssignment`), so a closed browser never holds a step that no one is working on.
+   *
+   * A delivery is a push, not a request: the payload's `IFY.events.on('actions', …)` handler runs in its page
+   * and its answer is only read for "a listener ran" — its content never travels to another member.
+   */
+  async #teamTick(mainSessionId) {
+    const team = this.#teams.get(String(mainSessionId ?? ''));
+    if (!team) return null;
+
+    const created = schedule(team, { at: this.#iso() });
+    const delivered = [];
+
+    for (const assignment of created) {
+      const envelope = {
+        lan: 'organizer',
+        action: 'assignment',
+        data: {
+          assignmentId: assignment.id,
+          target: assignment.target,
+          steps: [...assignment.steps],
+          attempt: assignment.attempt,
+          planId: team.planId,
+          teamTarget: { id: team.plan.target.id, requires: [...team.plan.target.requires] }
+        },
+        context: {
+          mainSessionId: team.mainSessionId,
+          assignedBy: 'server',
+          coordinator: team.coordinatorId,
+          planId: team.planId,
+          at: this.#iso()
+        }
+      };
+
+      const member = this.get(assignment.memberId);
+      /**
+       * THE GATE IS ENFORCED AT THE DELIVERY, TOO — the last moment before a browser sees work.
+       *
+       * `schedule` already refuses to hand ordinary work to a member whose own gate is not recorded, but the delivery
+       * is the boundary the rest of the system trusts: an assignment found here for an unauthenticated member (a
+       * member that closed and reopened between the two steps, a state restored from a row) is TAKEN BACK rather than
+       * delivered. A gate assignment is the one thing an unauthenticated member may receive.
+       */
+      const ownerTeam = this.#teams.get(mainSessionId);
+      const owner = ownerTeam ? memberOf(ownerTeam, assignment.memberId) : null;
+      const gated = assignment.auth === true ? owner?.authenticated === true : owner?.authenticated !== true;
+      if (gated) {
+        rollbackAssignment(ownerTeam, assignment.id, { reason: 'not_authenticated', at: this.#iso() });
+        this.#log.warn('session', {
+          step: 'organizer-assignment-gated',
+          sessionId: assignment.memberId,
+          mainSessionId,
+          assignmentId: assignment.id,
+          target: assignment.target,
+          auth: assignment.auth === true,
+          authenticated: owner?.authenticated === true
+        });
+        continue;
+      }
+      let answer;
+      try {
+        answer =
+          member && member.isOpen === true
+            ? await member.deliverAction(envelope)
+            : refusal('session_not_open', 'the member is not running, so its payload cannot be reached');
+      } catch (error) {
+        answer = refusal('action_undelivered', String(error?.message ?? error));
+      }
+
+      /**
+       * A DELIVERY IS A LISTENER RUNNING, NOT A SOCKET ACCEPTING.
+       *
+       * `deliverAction` answers `handled: false` when no handler in the document took the envelope — the page is
+       * up, the bridge works, and the payload has not subscribed (it is still loading, or its run ended and it
+       * unsubscribed). Treating that as delivered left the assignment OWNED by a member that never saw it: the
+       * server showed it as assigned, no other member could take the step, and the member itself could only
+       * recover by reading the team — a path that was itself broken (see the payload's assignment validator).
+       *
+       * So an unhandled delivery is TAKEN BACK, exactly like an unreachable document: the step returns to the
+       * workflow and the next pass decides again. Nothing is accepted on the strength of a transport-level `ok`.
+       */
+      const handled = answer?.ok === true && answer.handled === true;
+      if (handled !== true) {
+        const code = answer?.ok === true ? 'action_unhandled' : answer?.error ?? 'action_undelivered';
+        rollbackAssignment(team, assignment.id, { reason: 'undelivered', at: this.#iso() });
+        this.#log.warn('session', {
+          step: 'organizer-assignment-undelivered',
+          sessionId: assignment.memberId,
+          mainSessionId: team.mainSessionId,
+          assignmentId: assignment.id,
+          code
+        });
+        continue;
+      }
+
+      delivered.push({
+        assignmentId: assignment.id,
+        memberId: assignment.memberId,
+        target: assignment.target,
+        handled: answer.handled === true
+      });
+      this.#log.info('session', {
+        step: 'organizer-assignment',
+        sessionId: assignment.memberId,
+        mainSessionId: team.mainSessionId,
+        assignmentId: assignment.id,
+        target: assignment.target,
+        steps: assignment.steps.length
+      });
+    }
+
+    if (created.length > 0) {
+      this.#log.info('session', {
+        step: 'organizer-schedule',
+        mainSessionId: team.mainSessionId,
+        created: created.length,
+        delivered: delivered.length,
+        state: teamView(team, { at: this.#iso() }).state
+      });
+    }
+
+    return { created: created.length, delivered };
+  }
+
+  /**
+   * RECONCILES ONE MEMBER THE REGISTRY JUST LOST — a stop, a removal, a browser that closed.
+   *
+   * Called from the lifecycle methods rather than inferred later, so the assignment is released at the moment
+   * the session stopped being usable: the step goes back to the shared workflow and a replacement can be
+   * scheduled without ever duplicating work that might still be running.
+   */
+  #teamMemberChanged(sessionId, { reason = 'unavailable' } = {}) {
+    const key = String(sessionId ?? '');
+    const session = this.get(key);
+    const groupId = session?.groupId ?? store.get(key)?.groupId ?? null;
+    if (!groupId) return null;
+    const team = this.#teams.get(groupId);
+    if (!team) return null;
+
+    const member = memberOf(team, key);
+    if (!member) return null;
+    const released = releaseFor(team, key, { reason, at: this.#iso() });
+    if (released) {
+      this.#log.info('session', {
+        step: 'organizer-assignment-released',
+        sessionId: key,
+        mainSessionId: groupId,
+        assignmentId: released.id,
+        reason
+      });
+      // THE RELEASED STEP IS SCHEDULABLE NOW, so the pass runs now: the replacement is chosen by the plan,
+      // not by whoever happens to report next.
+      this.#teamKick(groupId);
+    }
+    return released;
+  }
+
+  /**
+   * RUNS ONE SCHEDULING PASS OUT OF BAND.
+   *
+   * The lifecycle hooks are synchronous (a stop, a completion), and a scheduling pass delivers into documents,
+   * so it is a promise. Its failure is REPORTED, never thrown into the transition that triggered it, and it
+   * never runs for a main session that has no team.
+   */
+  #teamKick(groupId) {
+    if (this.#teams.has(String(groupId ?? '')) !== true) return null;
+    return Promise.resolve()
+      .then(() => this.#teamTick(groupId))
+      .catch((error) =>
+        this.#log.warn('session', {
+          step: 'organizer-schedule-failed',
+          mainSessionId: groupId,
+          message: String(error?.message ?? error).slice(0, 200)
+        })
+      );
+  }
+
+  /** THE TEAM GOES WITH THE PARENT: a main session that no longer exists has no workflow to coordinate. */
+  #releaseTeam(groupId) {
+    const key = String(groupId ?? '');
+    return key ? this.#teams.delete(key) : false;
+  }
+
+  /**
+   * ONE MEMBER'S OWN WORKFLOW FINISHED — noted, and nothing else.
+   *
+   * It is the member's `last` state and the reason the scheduling pass runs again (a member that finished its
+   * own run may be free or may be about to report its assignment). It NEVER completes the team: only the plan's
+   * objective does that, and only from organizer reports.
+   */
+  #teamMemberCompleted(groupId, memberId) {
+    const team = this.#teams.get(groupId);
+    if (!team) return null;
+    const member = memberOf(team, memberId);
+    if (member) {
+      member.last = 'completed';
+      member.updatedAt = this.#iso();
+    }
+    // The completion arrives from the session's synchronous progress callback; the scheduling pass is out of
+    // band because it delivers into documents.
+    this.#teamKick(groupId);
+    return member;
   }
 
   #childrenOf(groupId) {
@@ -1877,6 +2572,27 @@ export class SessionManager {
       children,
       counts: { total: children.length, running, idle, stopped, failed },
       /**
+       * THE MAIN SESSION'S OWN PROGRESS — the WHOLE GROUP's work, aggregated from the children above.
+       *
+       * It is DERIVED, never stored, exactly like the counts: every read computes it from the child records
+       * (their live snapshots, or the rows of children this process has not loaded), so two readers can never
+       * be shown two different totals. `session/progress.js` owns the rules and states them; the short form is
+       * that a retry replaces a step's row rather than adding one, a step that was already successful and is
+       * met again is `done` (not a second unit), a dependent step that could not run is `skip` with its reason,
+       * and `percent` is `null` until there is a denominator — no percentage is ever invented.
+       */
+      progress: groupProgress(children),
+      /**
+       * THE MAIN SESSION'S TEAM — the shared workflow, as the server sees it: every step's own state and the WORD a
+       * card may print for it (`presentation`), the members' authentication lifecycle, and which steps are retrying,
+       * reassigned or waiting for a person.
+       *
+       * It is DERIVED on every read, exactly like the counts and the progress above. Without it a card could only
+       * guess from the children's reported step outcomes, and a recoverable failure being retried somewhere would
+       * read as a dead workflow — the freeze this answers.
+       */
+      team: this.#teams.has(key) ? teamView(this.#teams.get(key), { at: this.#iso() }) : null,
+      /**
        * THE EGRESSES THIS GROUP HAS SPENT — ids only, oldest first. A surface shows "3 of 8 used"; the rotation
        * rule reads the same rows (see `#rotate`), so the number a card shows is the number the server enforces.
        */
@@ -1908,6 +2624,48 @@ export class SessionManager {
     return this.groupStatus(id);
   }
 
+  /**
+   * RESUMES ONE STEP THE MAIN SESSION'S TEAM IS WAITING ON A PERSON FOR.
+   *
+   * The other half of `action_required`: the operator has done what the step asked (solved the CAPTCHA, typed the
+   * OTP, cleared the challenge), so the step — the SAME step, with its history intact — goes back to the shared
+   * workflow and the next scheduling pass hands it out again. Nothing is created, renamed or re-planned, and a
+   * resumed step's dependents un-block in the same call (`resumeStep` → `refreshBlocked`).
+   *
+   * @param {string} groupId - the main session
+   * @param {string} stepId - the step the card showed as `Action required`
+   * @returns {Promise<object>} the team view, or a named refusal
+   */
+  async resumeStep(groupId, stepId) {
+    const key = String(groupId ?? '');
+    const team = this.#teams.get(key);
+    if (!team) {
+      return refusal('team_unknown', 'that main session has declared no shared workflow, so no step is waiting', {
+        mainSessionId: key || null
+      });
+    }
+    const applied = resumeStep(team, stepId, { at: this.#iso() });
+    if (applied.ok !== true) return applied;
+
+    this.#log.info('session', {
+      step: 'organizer-step-resumed',
+      mainSessionId: team.mainSessionId,
+      stepName: applied.step?.id ?? String(stepId ?? '')
+    });
+
+    // THE WORKFLOW MOVES NOW, not on the next tick: a resumed step is ready this instant, and a member that is
+    // already free should be working it before the operator's click has finished being painted.
+    await this.#teamTick(team.mainSessionId);
+    this.#onChildProgress({ groupId: team.mainSessionId });
+
+    return {
+      ok: true,
+      mainSessionId: team.mainSessionId,
+      step: applied.step?.id ?? String(stepId ?? ''),
+      team: teamView(team, { at: this.#iso() })
+    };
+  }
+
   /** Drops a parent row that no longer has children, and tells the surfaces it went. */
   #pruneGroup(groupId) {
     const key = typeof groupId === 'string' && groupId ? groupId : null;
@@ -1917,6 +2675,10 @@ export class SessionManager {
     // THE LEDGER GOES WITH THE PARENT: a main session whose last child is gone has no children left to route
     // for, and its arrival counter is meaningless for whatever group comes next.
     this.#releaseOrganizer(key);
+    // ...and so does its TEAM: a shared workflow with no members has no objective to coordinate.
+    this.#releaseTeam(key);
+    // ...and the aggregate this registry last announced for it.
+    this.#groupProgressSeen.delete(key);
     this.#emit(OBSERVED.group, null, { groupId: key, group: null, removed: true });
     return true;
   }
@@ -2453,6 +3215,7 @@ export class SessionManager {
 
       store.removeGroup(key);
       this.#releaseOrganizer(key);
+      this.#releaseTeam(key);
     } finally {
       this.#groupOps.delete(key);
     }
@@ -2471,9 +3234,37 @@ export class SessionManager {
     };
     this.#log.info('session', { step: 'group-deleted', groupId: key, deleted: summary.deleted, stopped: summary.stopped });
     // The card goes on THIS frame: the group no longer exists, and `removed` says so.
+    this.#groupProgressSeen.delete(key);
     this.#emit(OBSERVED.group, null, { groupId: key, group: null, removed: true });
     this.#emit(OBSERVED.groupResult, null, { groupId: key, result: summary, group: null });
     return summary;
+  }
+
+  /**
+   * ONE CHILD'S PROGRESS MOVED — the parent's aggregate is recomputed and announced, once per real change.
+   *
+   * THE PARENT IS THE AUTHORITY for group-level progress, so the number a parent card shows is computed HERE,
+   * from the children the registry itself reports (`groupStatus`), and announced on the stream the panel
+   * already reads (`session.group`). A duplicate report — the same record twice — produces no second frame:
+   * the aggregate would be identical, and repainting a card to say the same thing is noise.
+   *
+   * A child that disappears, is stopped, fails or is re-assigned changes the aggregate through the SAME path:
+   * every one of those transitions already pretty-prints a group snapshot, and the ones that did not are
+   * covered by `groupStatus()` being derived rather than accumulated.
+   */
+  #onChildProgress({ groupId = null } = {}) {
+    const key = typeof groupId === 'string' && groupId ? groupId : null;
+    if (!key) return false;
+    const group = this.groupStatus(key);
+    if (!group || !group.progress) return false;
+
+    const progress = group.progress;
+    const fingerprint = `${progress.status}|${progress.current}/${progress.total}|${JSON.stringify(progress.steps)}|${progress.appointmentProxy ?? ''}|${group.team?.state ?? ''}|${JSON.stringify(group.team?.actionRequired ?? null)}`;
+    if (this.#groupProgressSeen.get(key) === fingerprint) return false;
+    this.#groupProgressSeen.set(key, fingerprint);
+
+    this.#emit(OBSERVED.group, null, { groupId: key, group });
+    return true;
   }
 
   /**
@@ -2492,6 +3283,16 @@ export class SessionManager {
     const groupKey = typeof groupId === 'string' ? groupId : '';
     const childId = typeof sessionId === 'string' ? sessionId : '';
     if (!groupKey || !childId) return { ok: false, error: 'no_group' };
+
+    // A MEMBER FINISHING ITS WORK IS NOT THE TEAM FINISHING. In a main session that declared a plan, the
+    // objective is the TEAM's (`team.evaluate`), and the group rule — claim a winner, stop every sibling —
+    // would end the automation with most of its workflow undone. So the rule stands down here, and the
+    // member's own completion is announced in the log and in the team view instead.
+    if (this.#teams.has(groupKey)) {
+      this.#log.info('session', { step: 'organizer-member-completed', groupId: groupKey, sessionId: childId });
+      this.#teamMemberCompleted(groupKey, childId);
+      return { ok: false, won: false, team: true, groupId: groupKey, sessionId: childId };
+    }
 
     const claim = store.claimGroupWinner(groupKey, childId, { at: this.#iso() });
     if (claim.ok !== true) return { ok: false, error: 'unknown_group', groupId: groupKey };

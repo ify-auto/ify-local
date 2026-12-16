@@ -95,10 +95,16 @@ A request is
 
 and an answer is `{ ok: true, data }` or `{ ok: false, code, message }`.
 
-`use` is one of `variables.get`, `mailbox.get`, `event.send`, `proxy.set`, `proxy.clear`,
+`use` is one of `variables.get`, `mailbox.get`, `event.send`, `proxy.set`, `proxy.clear`, `proxy.status`,
 `navigation.report`, `cdp.command`, `cdp.subscribe`, `cdp.unsubscribe`, `cdp.enabled`, `dom.upload`,
 `browser.open`, `browser.navigate`, `browser.reload`. Anything else is refused by name
 (`unknown_request`) — including the retired `proxy.rotate`.
+
+`proxy.status` is the ONE proxy request a document may make, and it is a READ: it answers the session's applied
+proxy, the upstream the relay is really dialling, whether that is direct, and the relay's own address — an id and a
+shape, never a credential. A payload needs it because an appointment created through one proxy belongs to that proxy:
+it records the id beside the appointment (`appointmentProxy` on the progress stream), and a later rotation then KEEPS
+that appointment instead of deleting and re-creating it. `proxy.set`/`proxy.clear` stay `not_supported`.
 
 Refusals happen **before** a value is read:
 
@@ -244,13 +250,13 @@ THIS session registered it (`action_not_found` otherwise), then dispatches the s
 through the delivery hook the page already exposes. The payload's handler answers, and that answer is
 returned to the caller (`result`). No code from a surface is ever evaluated.
 
-### `lan: 'organizer'` — one main session routes its children
+### `lan: 'organizer'` — one main session routes its children, and (with a plan) coordinates them
 
 **The full protocol is [`organizer-contract.md`](organizer-contract.md); this is the summary a payload session
 needs.** A session created as one of a batch (`count > 1`) belongs to a **main session** — the parent
-container the cPanel shows. A child reports to it, and only a member of that main session can have a decision
-delivered to another of its children. None of it is a second transport: it is the same `actions` event, the
-same manifest declaration and the same delivery hook as the button above.
+container the cPanel shows. A child reports to it, and only the main session's own children can have anything
+delivered to them. None of it is a second transport: it is the same `actions` event, the same manifest
+declaration and the same delivery hook as the button above.
 
 Every Organizer event has exactly five fields — `{ id, from, step, status, target }`. `from` must be the
 emitting document's own `IFY.context().sessionId` (the server cross-checks it and refuses a mismatch), and
@@ -259,28 +265,58 @@ same five words: `running`, `success`, `fail`, `skip`, `stopped`.
 
 | call | direction | answer |
 | --- | --- | --- |
-| `IFY.events.emit('actions', { lan: 'organizer', action: 'report', data: { id, from, step, status, target } })` | child → its main session | `{ ok, mainSessionId, position, duplicate, stale, step, children: [{ id, label, state }] }` — the roster is who the caller may address |
-| `IFY.events.emit('actions', { lan: 'organizer', action: 'decision', data: { to, correlates?, event: { id, from, step, status, target } } })` | a member of the main session → ONE child | `{ ok, delivered, handled, responses, duplicate, correlates }` — a recipient's own answers are never returned to a sibling |
+| `IFY.events.emit('actions', { lan: 'organizer', action: 'report', data: { id, from, step, status, target } })` | child → its main session | `{ ok, mainSessionId, position, duplicate, stale, step, children, auth, assignment, team }` — the roster is who the caller may address; `auth`/`assignment`/`team` are `null` in a group with no plan |
+| `IFY.events.emit('actions', { lan: 'organizer', action: 'decision', data: { to, correlates?, event: { id, from, step, status, target } } })` | the team's coordinator → ONE child | `{ ok, delivered, handled, responses, duplicate, correlates }` — a recipient's own answers are never returned to a sibling |
+| `IFY.events.emit('actions', { lan: 'organizer', action: 'plan', data: { plan: { id, auth, steps, targets?, target? } } })` | a member → its main session, ONCE | `{ ok, planId, coordinator, plan, team, assignment }` — the caller becomes the coordinator |
+| `IFY.events.emit('actions', { lan: 'organizer', action: 'team', data: {} })` | any member → its main session | `{ ok, mainSessionId, coordinator, planId, auth, assignment, team }` (`team: null` when no plan was declared) |
 
-A decision arrives in the target's document as one more `actions` push, so the payload handles it where it
-already handles `ui.trigger`:
+**With a plan, the children are a TEAM.** The plan declares the shared workflow — the steps, their
+dependencies, their exclusivity, the member targets, the one `auth` step and the final objective — and the
+SERVER schedules it: it gives each authenticated member ONE member target, pushes it into that member's
+document, and gives it the next one when it reports. A child never runs the whole workflow on its own, never
+assigns work to a sibling, and never decides that the team is finished: only the objective does that.
+
+Two actions arrive in a document, and the payload handles both where it already handles `ui.trigger`:
 
 ```js
 IFY.events.on('actions', async (envelope) => {
-  if (envelope.lan !== 'organizer' || envelope.action !== 'decision') return { ok: true };
-  const { step, status, target } = envelope.data;                    // the five standard fields
-  const { mainSessionId, routedBy, correlates } = envelope.context;  // routing metadata, outside the event
-  if (status === 'stopped') stopMyStep(step);
+  if (envelope.lan !== 'organizer') return { ok: true };
+
+  if (envelope.action === 'assignment') {
+    const { assignmentId, target, steps, teamTarget } = envelope.data;
+    workThoseSteps(steps, { assignmentId, target, teamTarget });     // exactly these, nothing else
+    return { ok: true, ack: assignmentId };
+  }
+
+  if (envelope.action === 'decision') {
+    const { step, status, target } = envelope.data;                    // the five standard fields
+    const { mainSessionId, routedBy, correlates } = envelope.context;  // routing metadata, outside the event
+    if (status === 'stopped') stopMyStep(step);
+    return { ok: true };
+  }
+
   return { ok: true };
 });
 ```
 
-A `report` never broadcasts, and the server never decides on its own: the main session decides, the server
-validates that both ends belong to the SAME main session, and only then routes. An id that names no session,
-a child of another main session, the caller itself, a child that is not running, and a decision id that was
-already delivered are all refused or answered by name (`unknown_recipient`, `cross_group_routing`,
-`self_routing`, `session_not_open`, and a `duplicate: true` answer that does not deliver twice). A session
-created alone has no main session and is refused with `not_a_child_session`.
+**The answer to `emit` is the WHOLE answer**, not its `event` field:
+
+```js
+const answer = await IFY.events.emit('actions', { lan: 'organizer', action: 'report', data: { … } });
+answer.team.state;      // 'running' | 'waiting' | 'blocked' | 'failed' | 'completed' | 'awaiting_auth' | null
+answer.team.target;     // the TEAM objective — never what this member was told to do
+answer.assignment;      // THIS member's member target, or null
+answer.auth;            // THIS member's own gate
+answer.event;           // the five-field event
+```
+
+A `report` never broadcasts. The server validates that both ends belong to the SAME main session, and only
+then routes. An id that names no session, a child of another main session, the caller itself, a child that is
+not running, a decision id that was already delivered, and — in a team — a decision from a member that is not
+the coordinator are all refused or answered by name (`unknown_recipient`, `cross_group_routing`,
+`self_routing`, `session_not_open`, `not_coordinator`, and a `duplicate: true` answer that does not deliver
+twice). A session created alone has no main session and is refused with `not_a_child_session`.
+
 
 `IFY.variables` also accepts nested paths (`IFY.variables.schema.variables.visa.type`), and every call
 returns the same `{ ok, data }` / `{ ok, code, message }` shape, so a payload never has to know which
@@ -358,6 +394,57 @@ A message arrives normalized: `from` is `{ name, address }`, `subject` and `date
 `body.text` / `body.html` are complete. A script that compares `message.from` to an address must read
 `message.from.address` — `String(message.from)` is `"[object Object]"` and matches no sender at all.
 
+### `progress` — the payload's own report, its sounds, and the group's total
+
+`IFY.events.emit('progress', data)` (or `IFY.event.send`) is the one type a payload uses to say what its
+workflow is doing. Every field is optional; `src/session/progress.js` is the ONE interpreter of what arrives,
+and the merge it keeps is what a card renders.
+
+| field | meaning |
+| --- | --- |
+| `status` | the payload's own word for the moment. One of `success`, `fail`, `skip`, `done` is a **step outcome** (recorded against `current`); `stop`/`stopped` ends the run and skips the rest; anything else is a banner |
+| `message` | the step's name, or a longer description for a banner |
+| `audio` | a **logical sound name** the payload asks for — one of the eleven below. Never a file, a path or a URL |
+| `reason` | why a step was NOT attempted (the dependency that did not succeed, or the decision that forbade it) |
+| `current` / `total` | the position and the declared size of the workflow. The aggregate's denominator comes from here, and a percentage is never drawn without one |
+| `steps` | an optional explicit list of `{ name, status, message?, reason? }` |
+
+**The four step outcomes, and what separates them.**
+
+| the payload says | it means | what the card keeps |
+| --- | --- | --- |
+| `success` | the step RAN and worked | the row is `success`. Nothing ever replaces it |
+| `done` | the step was ALREADY successful and was therefore not executed again (a retry, a resume, a repeated execution) | a row already `success` stays `success` (history is not rewritten); a position history had not seen becomes `done` |
+| `skip` | the step was NOT attempted, and `reason` says why | the row is `skip`, with its reason. A step is never skipped merely because it already succeeded — that is `done` |
+| `fail` | the attempt ended without working | the row is `fail` |
+
+A `stop` turns the steps that were never reported into `skip` (with a reason), and leaves `success`/`fail`/
+`done` rows exactly as they are. A `done` row counts as a completed step for the group's completion rule, but
+a `done` *banner* is not a completion claim: the run's own last word must be `success`.
+
+**The sound is the payload's decision, and the server only validates it.** The names are `success`,
+`accept`, `done`, `next`, `in`, `out`, `deny`, `error`, `stuck`, `notice`, `notification` — plus `warning`,
+which an older payload still asks for and whose file still ships. `src/media/audio.js` declares them once,
+`GET /media/<name>.mp3` serves exactly that set, and `normalizeProgress` keeps an `audio` only when it names
+one of them: an unknown word, a file name, a path or a URL is **dropped** (`audioRejected: true`) and the
+progress update is still recorded. The server never maps a status, an action or an event type onto a sound —
+an event that names none is silent, which is the right default.
+
+**Playback belongs to the page** (`public/js/core/audio.js`): one element per sound, created on first use. A
+frame the server marked `silent` (a reopen, a clear, a repaint) is never heard, and neither is a frame the
+state layer answers `unchanged` for — a re-delivered or duplicated report is one event, not two. A sound that
+names the one already playing *restarts* it (four skipped steps do not stack four refusals); a *different*
+sound plays immediately, beside it, because delaying it would report the workflow later than it happened. A
+refused autoplay is a result, never an interruption: the progress update has already been applied.
+
+**The main session's total is the server's.** `groupStatus(id).progress` is the whole group's work, computed
+by `src/session/progress.js` from the children the registry reports — and announced on `session.group`
+whenever a child's report moves it (and when a child is removed, so a total never names a session that is
+gone). The rules, in one line each: one unit is one step of one child; a retry replaces a row and never adds
+one; a `done` is not a second unit; a child's declared `total` fills its unreported work once as `pending`
+(`running` while that child is in flight); `current` counts decided rows, `total` counts all of them, and
+`percent` is `null` until `total > 0`. The card draws exactly that, with the buckets that are not zero.
+
 ---
 
 ## 6. The session's browser
@@ -399,6 +486,23 @@ A message arrives normalized: `from` is `{ name, address }`, `subject` and `date
   running, because nothing is claimed then), and `healthy` is `true` when the two agree (or when running
   direct is what this session is), `false` when a proxy is selected and the traffic is not going through it,
   `null` when there is no browser to judge. The pre-existing `proxy` field is unchanged for every reader.
+- **The CARD's `proxy` is the egress IN FORCE, and `selectedProxy` is the one waiting.**
+  `session.status().proxy` describes `appliedProxyId` when there is one (the address the browser/relay is
+  really out through) and falls back to the selection only for a session that has not applied one yet — its
+  next start dials it. `selectedProxy` is the record the operator chose while the browser still runs on the
+  old egress (`null` when the two agree), and the card names it beside the address with "applies at the next
+  start". A rotation therefore never makes a card claim an address the site has not seen: a **live** move
+  updates `appliedProxyId` before the answer, and a move the relay REFUSES rolls the selection back to the
+  egress in force (`selectProxy(previous)`, re-claiming it) and answers
+  `{ ok: false, failedProxyId, previous, applied: <in force>, restored: true, restart: 'none' }` — the
+  `proxy.changed` frame says `applied: false` and names the proxy that failed.
+- **A BATCH's proxies are DRAWN AT RANDOM from the eligible set.** When a creation asks for one proxy per
+  session (`includeProxy`), `proxy.reserveBatch` picks them by shuffling the SAME eligible list it always
+  used — stored, enabled, reserved by nobody, `exclude` applied — and reserves them in the same synchronous
+  pass, so a pool sorted by country or by latency no longer sends every batch out through its first entries
+  and two concurrent creations can never be handed one proxy. Too few is still `insufficient_proxies`, with
+  nothing reserved and no session built; a MANUAL pick and the rotation walk are untouched (they are not a
+  draw).
 - **Headless is per session** (`browser.headless` in `config/default.json`, overridable by the
   session's mode), and `viewport: null` keeps the real window size rather than a fixed one.
 - **Chrome's sandbox stays ON.** Playwright disables it by default, which passes `--no-sandbox`: Chrome then
@@ -527,7 +631,7 @@ A card is one session, built by `public/js/components/session-card.js` from the 
 | header | the session's label (the id when there is none) |
 | badges | the lifecycle state verbatim (`IDLE` / `OPEN` / `STOP`), and whether **its** browser is up |
 | body | `Browser` (Google Chrome · Headed/Headless · own profile), `Profile`, `Proxy`, and `Message` on failure |
-| progress | the payload's own report, patched in place |
+| progress | the payload's own report, patched in place — with the sound the payload attached, played by the page (see §5) |
 | footer | **Proxy** · **Start/Stop** · **Delete** |
 
 `BrowserStatus` (`public/js/components/browser-status.js`) is the ONE reading of the snapshot: it maps
@@ -555,6 +659,14 @@ direct has no row and says so.
 A parent card is `public/js/components/session-group.js`, driven by `POST /api/session-groups/:id/start`,
 `…/stop`, `…/open` and `DELETE /api/session-groups/:id`. Its state is DERIVED from its children, never
 stored, so it can never show a status the children contradict.
+
+**A parent carries the GROUP's progress, computed by the server.** `groupStatus(id).progress` aggregates
+every child's own step rows (the rules are stated in §5 and implemented in `src/session/progress.js`), and
+the card draws it with `groupProgressRegion` — the same `.session-progress` region a session card uses, with
+the status word, the honest `current / total`, a bar, and one pill per non-zero bucket (`success`, `done`,
+`running`, `pending`, `skip`, `fail`, `blocked`, `stopped`). The page never sums the cards itself: the
+aggregate is announced on `session.group` whenever a child reports progress or leaves the group, and the
+region is only re-rendered when those numbers actually moved (so the bar keeps its node and its transition).
 
 **One operation per parent at a time** (`group_busy`) — **except a Stop, which always wins.** A Stop issued
 while a Start is still opening children is ACCEPTED, not refused: it cancels every child whose start has not
@@ -599,10 +711,35 @@ deletion copy that names the Chrome profile. `test/unit/session-browser-options.
 contract at the API level, including the default visibility (HEADED) and the profile directory's removal.
 
 `test/unit/organizer-actions.test.js` pins the Organizer contract of §5 (`lan: 'organizer'`) without Chrome:
-the class and its two methods, the five standard fields and every refusal around them, the trusted `from`, the
-main session resolved from the child's own `groupId` (never from the event), duplicates and stale arrivals,
-`cross_group_routing` against a second main session, and the exact envelope a decision delivers — five fields
-in `data`, routing metadata in `context`.
+the class and its four methods, the five standard fields and every refusal around them, the trusted `from`,
+the main session resolved from the child's own `groupId` (never from the event), duplicates and stale
+arrivals, `cross_group_routing` against a second main session, and the exact envelope a decision delivers —
+five fields in `data`, routing metadata in `context`.
+
+`test/unit/organizer-team.test.js` pins Part II of [`organizer-contract.md`](organizer-contract.md) without
+Chrome (or with none but the `node:vm` document the facade is evaluated in): the plan and every way it can be
+impossible, the per-member authentication gate, different members receiving different member targets and being
+re-assigned, dependency/exclusivity/seat scheduling, the five distinct completion facts, duplicates,
+out-of-order and stale-execution reports, a retry after a failed attempt, a member that disappears
+mid-assignment, cross-team isolation, the answer `IFY.events.emit` really resolves with, and the unchanged
+behaviour of a group that never declared a plan.
+
+
+`test/unit/session-progress.test.js`, `test/unit/progress-group.test.js` and `test/unit/audio.test.js` pin §5's
+progress contract: the four step outcomes and the `done`/`skip` distinction (`done` never rewrites a success,
+a `skip` always carries its reason), the `audio` attribute (the eleven names accepted, `warning` accepted as
+legacy, a file name/path/URL/unknown word dropped without refusing the event, and never inferred by the
+server), the group aggregate's rules (one unit per step per child, a retry replaces a row, a `done` is not a
+second unit, an in-flight child's unreported work is `running`, `percent` is `null` with no denominator, a
+removed child takes its work with it), and the page's playback policy (the same sound restarts rather than
+layers, a different one plays immediately, a refused autoplay is a result). `test/unit/session-group-progress.test.js`
+pins the WIRING: a child's report produces exactly one `session.group` frame carrying the recomputed
+aggregate, a duplicate produces none, and a removal re-announces the parent.
+`test/unit/session-rotation-card.test.js` pins §6's card: `proxy` is the egress in force, `selectedProxy` is
+the one waiting, a refused rotation rolls the selection back (the refusal, the re-claimed reservation and the
+`proxy.changed` frame), and a successful one is visible at once. `test/unit/proxy-random.test.js` pins the
+random draw: only eligible proxies, not the pool's first N, no duplicate under concurrent reservations, an
+`insufficient_proxies` refusal that reserves nothing, and a manual pick/rotation walk that uses no randomness.
 
 `test/unit/browser-relay.test.js` pins the egress relay of §5: `set()` is the rotation — the next connection
 leaves through the new upstream, and **the tunnels opened on the old one are drained**, because a browser pools
@@ -647,6 +784,7 @@ start on the same profile.
 | the session's profile was deleted | `profile_missing` |
 | the local authorization lapsed | `unauthorized` (from the gate) |
 | `proxy.set` / `proxy.clear` | `not_supported` — the egress is the session's relay, and a payload asks with `actions / proxy / rotation` |
+| `proxy.status` | the proxy this document leaves by: `{ proxyId, upstreamId, direct, relay }` — a READ, so a payload can remember which proxy created the appointment it holds |
 | an `actions` event with no `lan` | `action_class_required` |
 | a `lan` this server has no class for | `unknown_action_class` |
 | an `action` that class does not serve | `unknown_action` |

@@ -100,7 +100,7 @@ check(normalizeProgress({}).error === 'invalid_event_data', 'the refusal carries
 // ------------------------------------------------------------- [1.5] step outcomes and stop
 section(1.5, 'step outcomes are the payload’s status values, and a stop skips the remainder');
 
-check(STEP_OUTCOMES.join(',') === 'success,fail,skip', 'the three supported outcomes are declared');
+check(STEP_OUTCOMES.join(',') === 'success,fail,skip,done', 'the four supported outcomes are declared (success, fail, skip, done)');
 check(stepStatusOf('success') === 'success' && stepStatusOf(' SUCCESS ') === 'success', 'success is recognized');
 check(stepStatusOf('fail') === 'fail' && stepStatusOf('failed') === 'fail', 'fail/failed are the same outcome');
 check(stepStatusOf('skip') === 'skip' && stepStatusOf('skipped') === 'skip', 'skip/skipped are the same outcome');
@@ -227,11 +227,25 @@ check(barWidth(progressPercent(2, Number.POSITIVE_INFINITY)) === 0, 'an impossib
 check(formatPercent(null) === null, 'no percentage formats to null');
 
 // ------------------------------------------------------------- [3] the sounds
-section(3, 'the five shipped MP3s, and the every-event-is-heard rule');
+section(3, 'the shipped MP3s, the eleven-name vocabulary, and the every-event-is-heard rule');
 
 const mediaRoot = join(localRoot, 'src', 'media');
 const mediaFiles = readdirSync(mediaRoot);
-check(Object.keys(AUDIO_FILES).length === 5, 'exactly five logical sounds are defined');
+const REQUIRED_SOUNDS = [
+  'success',
+  'accept',
+  'done',
+  'next',
+  'in',
+  'out',
+  'deny',
+  'error',
+  'stuck',
+  'notice',
+  'notification'
+];
+check(REQUIRED_SOUNDS.every((name) => Object.prototype.hasOwnProperty.call(AUDIO_FILES, name)), 'every required sound name is defined (11)');
+check(Object.keys(AUDIO_FILES).length === REQUIRED_SOUNDS.length + 1, 'and `warning` is kept for an older payload (12 in all)');
 for (const [type, file] of Object.entries(AUDIO_FILES)) {
   check(mediaFiles.includes(file), `the asset for ${type} exists (${file})`);
   check(existsSync(join(mediaRoot, file)), `and is a real file (${file})`);
@@ -325,7 +339,7 @@ const primed = service.prime();
 check(primed.ok === true && primed.primed === true, 'the first gesture primes the service');
 await Promise.resolve();
 await Promise.resolve();
-check(created.length === 5, 'all five sounds are prepared once');
+check(created.length === Object.keys(AUDIO_FILES).length, 'every shipped sound is prepared once');
 const playingNotification = created.find((entry) => entry.src.endsWith('/media/notification.mp3'));
 check(
   playingNotification.paused === false && playingNotification.muted === false,
@@ -549,12 +563,72 @@ check(/progress = excluded\.progress/.test(sessionStore), 'and saves it with the
 
 const server = read('src', 'server.js');
 check(
-  /server\.get\('\/media\/:file'/.test(server) && /MEDIA_FILES/.test(server),
-  'the panel serves only the five shipped sounds'
+  /server\.get\('\/media\/:file'/.test(server) && /isMediaFile/.test(server) && /media\/audio\.js/.test(server),
+  'the panel serves only the sounds `media/audio.js` declares'
 );
 
 const stub = read('test', 'contract', 'main-server.test.js');
 check(/event/.test(stub), 'the main-server contract suite still exercises the event path');
+
+// ------------------------------------------------------------------ one row per STEP, whatever assignment reports it
+//
+// A live team run reports its steps ONE ASSIGNMENT AT A TIME, and every assignment restarts `current` at 1. The old
+// positional rule let the second assignment's first step overwrite the first one's, so a member that had finished AUTH
+// and was working SLOTS showed `[AUTH:success, Step 2:pending, SLOTS:pending]` — and on a retry, APPLICATION twice.
+const liveAuth = mergeProgress(null, normalizeProgress({ status: 'success', message: 'AUTH', current: 1, total: 7 }).progress);
+const liveApply = mergeProgress(liveAuth, normalizeProgress({ status: 'fail', message: 'APPLICATION', current: 2, total: 7 }).progress);
+check(
+  liveApply.steps.map((step) => `${step.name}:${step.status}`).join(',').startsWith('AUTH:success,APPLICATION:fail'),
+  'a second step of the same assignment lands in its own row',
+  JSON.stringify(liveApply.steps)
+);
+
+const liveRetry = mergeProgress(liveApply, normalizeProgress({ status: 'success', message: 'APPLICATION', current: 2, total: 7 }).progress);
+check(
+  liveRetry.steps.filter((step) => step.name === 'APPLICATION').length === 1 && liveRetry.steps[1].status === 'success',
+  'a retry of the same step UPDATES its row instead of adding a second APPLICATION',
+  JSON.stringify(liveRetry.steps)
+);
+
+const liveNext = mergeProgress(liveRetry, normalizeProgress({ status: 'success', message: 'SLOTS', current: 1, total: 4 }).progress);
+check(
+  liveNext.steps[0].name === 'AUTH' && liveNext.steps[0].status === 'success',
+  'the NEXT assignment starts at position 1 and does NOT overwrite AUTH',
+  JSON.stringify(liveNext.steps)
+);
+check(
+  liveNext.steps.some((step) => step.name === 'SLOTS' && step.status === 'success'),
+  'while the new step gets a row of its own',
+  JSON.stringify(liveNext.steps)
+);
+
+const liveBook = mergeProgress(liveNext, normalizeProgress({ status: 'success', message: 'BOOK', current: 2, total: 4 }).progress);
+check(
+  liveBook.steps.map((step) => `${step.name}:${step.status}`).join(',') === 'AUTH:success,APPLICATION:success,SLOTS:success,BOOK:success',
+  'a whole member run reads as its four steps, in the order they happened',
+  JSON.stringify(liveBook.steps.map((step) => `${step.name}:${step.status}`))
+);
+
+// ------------------------------------------------------------------ the appointment's proxy survives the run
+//
+// An appointment belongs to the egress that created it. The payload stores it and reports it; the server keeps it, so a
+// rotation can KEEP the appointment and a surface can say which proxy holds it.
+const bookedProxy = mergeProgress(
+  null,
+  normalizeProgress({ status: 'success', message: 'BOOK', current: 4, total: 7, appointmentProxy: 'PRX-9355AFD6' }).progress
+);
+check(bookedProxy.appointmentProxy === 'PRX-9355AFD6', 'the proxy that created the appointment is stored with the step');
+const afterGuardStep = mergeProgress(bookedProxy, normalizeProgress({ status: 'success', message: 'GUARD', current: 5, total: 7 }).progress);
+check(afterGuardStep.appointmentProxy === 'PRX-9355AFD6', 'and it survives every later step of the run');
+const carried = mergeProgress(afterGuardStep, normalizeProgress({ appointmentProxy: 'PRX-7F4477AD' }).progress);
+check(carried.appointmentProxy === 'PRX-7F4477AD', 'a carrier update stores a new proxy');
+check(
+  carried.status === afterGuardStep.status && carried.steps.length === afterGuardStep.steps.length,
+  'and changes NOTHING else — the banner and the step list are untouched',
+  JSON.stringify({ status: carried.status, steps: carried.steps.length })
+);
+const badProxy = normalizeProgress({ status: 'running', appointmentProxy: 'not a proxy id!' });
+check(badProxy.ok === true && badProxy.progress?.appointmentProxy === undefined, 'a value that is not an id is dropped, not rendered');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

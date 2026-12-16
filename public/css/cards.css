@@ -254,6 +254,70 @@
   --step-tone: var(--warning);
 }
 
+/*
+ * THE SHARED WORKFLOW'S OWN TONES — the same pills, the SERVER's presentation words.
+ *
+ * `Running` and `Retrying` are different facts and must not look the same: a retry is a warning (work is being
+ * prepared again, nothing is lost), an `Action required` step is the error tone AND carries the one button that can
+ * move it, while `Waiting` is deliberately muted — it is the absence of a reason to look at it.
+ */
+.session-progress-step.is-running {
+  --step-tone: var(--info, #2f6f9f);
+}
+
+.session-progress-step.is-warning {
+  --step-tone: var(--warning);
+}
+
+.session-progress-step.is-danger {
+  --step-tone: var(--error);
+}
+
+.session-progress-step.is-idle,
+.session-progress-step.is-disabled {
+  --step-tone: var(--muted);
+}
+
+/* The hint ("Retrying on another session…") is the sentence under the pill's own words; it never truncates them. */
+.session-progress-step-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * AN ACTION-REQUIRED STEP IS THE ONE THING ON THE CARD THAT IS THE OPERATOR'S — so it is the one pill that may grow:
+ * it carries the step, the reason and the Resume button, and it sits on its own line when there is no room for it.
+ */
+.session-progress-step.is-action-required {
+  flex: 1 1 100%;
+  gap: 8px;
+  padding: 4px 6px 4px 8px;
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+}
+
+.session-progress-step.is-action-required .session-progress-step-hint {
+  white-space: normal;
+}
+
+.session-progress-step.is-action-required .btn {
+  margin-left: auto;
+}
+
+/* The aggregate and the workflow row are one region: the bar, then the steps, in the same column. */
+.session-progress-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
 .session-progress-step-mark {
   flex: none;
   width: 5px;

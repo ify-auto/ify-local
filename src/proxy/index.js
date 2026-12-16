@@ -862,8 +862,17 @@ function rowToRecord(row) {
  * @param {() => boolean} [options.sessionActive] - whether an automation run is in flight (a proxy
  *   change must never cut a run off).
  */
-export function createProxyController({ sessionActive = () => false, log = null } = {}) {
+export function createProxyController({ sessionActive = () => false, log = null, random = Math.random } = {}) {
   const note = (step, detail) => log?.info?.('proxy', { step, ...detail });
+  /**
+   * THE RANDOM SOURCE, injectable for tests.
+   *
+   * It is used in ONE place — choosing which eligible proxies a new batch is handed (`reserveBatch`). Every
+   * other decision (rotation's walk, a manual pick, the operator's listing) stays deterministic, because it is
+   * a different question: "which egress comes next for THIS session" and "which proxy do I choose" are both
+   * answered by the operator or by the pool's order, not by chance.
+   */
+  const randomSource = typeof random === 'function' ? random : Math.random;
 
   /**
    * WHICH PROFILE IS USING WHICH PROXY, right now.
@@ -904,6 +913,23 @@ export function createProxyController({ sessionActive = () => false, log = null 
   };
 
   const byId = (id) => rowToRecord(db.get().prepare(`SELECT ${COLUMNS} FROM proxies WHERE id = ?`).get(id));
+
+  /**
+   * A COPY OF THE LIST, SHUFFLED (Fisher–Yates, the injected source).
+   *
+   * The input is never touched: `eligiblePool()` answers records in the pool's own order, and that order is
+   * what a listing or a rotation walk still reads. Only a batch's own candidate list is reordered.
+   */
+  const shuffled = (list) => {
+    const out = list.slice();
+    for (let index = out.length - 1; index > 0; index -= 1) {
+      const at = Math.min(index, Math.max(0, Math.floor(randomSource() * (index + 1))));
+      const held = out[index];
+      out[index] = out[at];
+      out[at] = held;
+    }
+    return out;
+  };
 
   /** Writes one record (insert or replace). */
   function save(record) {
@@ -1457,6 +1483,14 @@ export function createProxyController({ sessionActive = () => false, log = null 
      * interleave between the availability check and the write: two concurrent creations can never be
      * handed the same proxy.
      *
+     * WHICH PROXIES IS A RANDOM DRAW FROM THE ELIGIBLE SET, not the first N in the pool's order. An operator
+     * who imports a list sorted by country, by latency or by nothing at all would otherwise have every batch
+     * created from one end of it, so the addresses that actually see traffic would be the same few while the
+     * rest sat idle — a pattern the sites can see, and one no rule asked for. The draw is over the SAME
+     * eligible set the earlier version used (stored, enabled, not reserved by anyone, `exclude` applied), so
+     * every eligibility condition is unchanged; only the choice inside it is random, and it is still written in
+     * the same synchronous pass — the draw can never hand one proxy to two batches.
+     *
      * A batch reservation is held at the OWNER level (`sessionId: null`); each child session claims its
      * own proxy as it is created, which is what turns the owner-level hold into a session-level one.
      *
@@ -1481,7 +1515,7 @@ export function createProxyController({ sessionActive = () => false, log = null 
         };
       }
 
-      const chosen = eligible.slice(0, wanted);
+      const chosen = shuffled(eligible).slice(0, wanted);
       for (const record of chosen) reservations.set(record.id, { ownerKey: owner, sessionId: null, at });
       note('batch-reserved', { ownerKey: owner, count: chosen.length });
       return {

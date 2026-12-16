@@ -37,6 +37,17 @@ export const EXECUTION_ID_PATTERN = /^EXEC-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/
 
 const ID_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
+/**
+ * HOW LONG AN INSTALL WAITS FOR THE PAYLOAD'S OWN OUTCOME before it reports "installed and running".
+ *
+ * A payload that fails to LOAD settles its document promise at once (a script throwing during evaluation), and
+ * that refusal must survive. A payload that is still running after this grace period is a RUN, not a load: a
+ * team member waits for assignments until the main session ends (organizer-contract §17), so waiting for it here
+ * would hold `POST /sessions/:id/start` for hours. Two seconds is enough for an evaluation throw to surface and
+ * far too short to be confused with a run.
+ */
+const LOAD_GRACE_MS = 2000;
+
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const refusal = (error, message, extra = {}) => ({ ok: false, error, message, ...extra });
@@ -148,6 +159,124 @@ export function createBrowserRuntime({
     const value = typeof sessionId === 'function' ? sessionId() : sessionId;
     return typeof value === 'string' && value ? value : null;
   };
+
+  /**
+   * THE PAGE'S OWN VOICE — its console, its uncaught errors and its failed requests, in this server's log.
+   *
+   * WHY THIS EXISTS. A payload's step failure used to arrive here as `APPLICATION — fail` and nothing else: the
+   * reason existed only inside the document (`Flow` prints it and reports `fail` without it), and a document's
+   * console is not something this server ever read. Diagnosing a real run therefore meant guessing, and a run that
+   * failed on the website could not be told apart from a run whose proxy was dead, whose navigation timed out, or
+   * whose applicant row the site refused.
+   *
+   * WHAT IT IS NOT. Not a transport and not a surface: the lines go to the log this process already writes, tagged
+   * with the session and the execution they belong to, bounded per line. Nothing here reads the page, changes it, or
+   * stores anything the payload did not print itself.
+   */
+  const CONSOLE_LINE_LIMIT = 800;
+
+  function noteConsole(type, text, extra = null) {
+    const line = typeof text === 'string' ? text.trim() : String(text ?? '').trim();
+    if (!line) return;
+    log.info('browser', {
+      step: 'payload-console',
+      sessionId: localSession(),
+      executionId,
+      type,
+      text: line.length > CONSOLE_LINE_LIMIT ? `${line.slice(0, CONSOLE_LINE_LIMIT)}…` : line,
+      ...(extra && typeof extra === 'object' ? extra : {})
+    });
+  }
+
+  /** Wires one page's diagnostics. A Playwright page only; anything else is returned untouched. */
+  function watchPage(target) {
+    if (!target || typeof target.on !== 'function') return target;
+    target.on('console', (message) => {
+      try {
+        const kind = typeof message?.type === 'function' ? message.type() : 'log';
+        noteConsole(kind, typeof message?.text === 'function' ? message.text() : '');
+      } catch {
+        // A page that lost its own console is not this runtime's failure.
+      }
+    });
+    target.on('pageerror', (error) => noteConsole('pageerror', error?.stack || error?.message || error));
+    /**
+     * A DIALOG BLOCKS THE DOCUMENT IT BELONGS TO, and a site that says "you are blocked" or "your session ended"
+     * through `alert()` says it nowhere else. It is logged and then dismissed, which is what Playwright does when no
+     * handler is attached — recorded, and never a reason for the page to hang.
+     */
+    target.on('dialog', async (dialog) => {
+      try {
+        noteConsole(`dialog:${typeof dialog?.type === 'function' ? dialog.type() : 'dialog'}`, dialog?.message?.() ?? '');
+        await dialog?.dismiss?.();
+      } catch {
+        // A dialog that closed itself is already dismissed.
+      }
+    });
+    target.on('requestfailed', (request) => {
+      let method = null;
+      let url = null;
+      let failure = null;
+      try {
+        method = typeof request?.method === 'function' ? request.method() : null;
+        url = typeof request?.url === 'function' ? request.url() : null;
+        const detail = typeof request?.failure === 'function' ? request.failure() : null;
+        failure = detail?.errorText ?? (detail ? String(detail) : null);
+      } catch {
+        // A request that is already gone has nothing to report.
+      }
+      noteConsole('requestfailed', `${method ?? 'GET'} ${url ?? ''} — ${failure ?? 'failed'}`, {
+        requestMethod: method,
+        requestUrl: url,
+        requestFailure: failure
+      });
+    });
+    /**
+     * AN ANSWER THE PAGE WAS REFUSED, WITH THE STATUS AND THE CORS HEADER IT CAME WITH.
+     *
+     * The console says "blocked by CORS policy" and nothing else, which leaves the question open: did the site send
+     * `401` (the session is gone), was the egress answered by a challenge page, or is the API genuinely refusing this
+     * origin? The status and the presence of `access-control-allow-origin` answer it, and they are exactly what a
+     * proxy challenge changes. Only refusals are logged, so a healthy run is not a log flood.
+     */
+    target.on('response', async (response) => {
+      try {
+        const status = typeof response?.status === 'function' ? response.status() : 0;
+        if (status < 400) return;
+        const request = typeof response.request === 'function' ? response.request() : null;
+        const headers = typeof response.allHeaders === 'function' ? await response.allHeaders() : {};
+        let method = null;
+        let url = null;
+        let origin = null;
+        try {
+          method = typeof request?.method === 'function' ? request.method() : null;
+          url = typeof request?.url === 'function' ? request.url() : null;
+          const sent = typeof request?.headers === 'function' ? request.headers() : {};
+          origin = sent?.origin ?? null;
+        } catch {
+          // A request that has already been released has no headers left.
+        }
+        noteConsole('response', `${status} ${method ?? 'GET'} ${url ?? ''}`, {
+          status,
+          responseStatus: status,
+          requestMethod: method,
+          requestUrl: url,
+          requestOrigin: origin,
+          allowOrigin: headers?.['access-control-allow-origin'] ?? null,
+          contentType: headers?.['content-type'] ?? null,
+          /**
+           * THE SITE'S OWN REFUSAL, BOUNDED. A `400` on a booking is the site saying why in JSON, and a status alone
+           * cannot be acted on: the payload reports `book — 4 request(s)` and the reason stays inside a body nobody
+           * kept. Only refusals are read, and only the first few hundred characters.
+           */
+          body: typeof response.text === 'function' ? String(await response.text().catch(() => '')).slice(0, 400) : null
+        });
+      } catch {
+        // A response that cannot be read is not worth a second failure.
+      }
+    });
+    return target;
+  }
 
   const configured = () => {
     const value = typeof settings === 'function' ? settings() : settings;
@@ -319,6 +448,27 @@ export function createBrowserRuntime({
    * bound to one session at construction.
    */
   const ops = {
+    /**
+     * WHICH PROXY THIS DOCUMENT LEAVES BY — read at call time, so a rotation is reflected at once.
+     *
+     * The answer is an id and a shape, never a credential: the session's applied proxy, the upstream the relay is
+     * really dialling, whether that is direct, and the relay's own address. A payload records it beside the appointment
+     * it creates, which is what lets a rotation KEEP that appointment instead of deleting and re-creating it.
+     */
+    async proxyStatus() {
+      const egress = egressStatus();
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          proxyId: appliedProxyId,
+          upstreamId: egress.upstreamId,
+          direct: egress.direct,
+          relay: egress.relay
+        }
+      };
+    },
+
     async cdpCommand(method, params) {
       if (typeof method !== 'string' || !method.includes('.')) {
         return { ok: false, code: 'invalid_request', message: 'cdp.command(method, params) takes a CDP method name' };
@@ -426,7 +576,7 @@ export function createBrowserRuntime({
       }
       if (!context) return { ok: false, code: 'browser_unavailable', message: 'the browser is not open' };
       try {
-        const created = await context.newPage();
+        const created = watchPage(await context.newPage());
         const { verdict } = await openDocument(created, wanted);
         if (verdict.blocked === true) {
           return { ok: false, code: verdict.code, message: verdict.message, url: created.url(), status: verdict.status };
@@ -564,7 +714,7 @@ export function createBrowserRuntime({
 
     context = launched.context;
     // THE WINDOW THE BROWSER ALREADY SHOWS, never a second one.
-    page = context.pages()[0] ?? (await context.newPage());
+    page = watchPage(context.pages()[0] ?? (await context.newPage()));
     appliedProxyId = proxy?.id ?? null;
 
     const opened = [];
@@ -823,12 +973,38 @@ export function createBrowserRuntime({
 
     await evaluate(stampScript(runId));
 
-    const outcome = await evaluate(AWAIT, configured().payloadTimeoutMs);
-    if (outcome && outcome.ok === false) {
-      return refusal(outcome.code ?? 'script_failed', outcome.message ?? 'a payload script failed', {
-        script: outcome.script ?? null,
-        stage: 'PAYLOAD'
-      });
+    /**
+     * THE RUN IS NOT THE LOAD.
+     *
+     * `AWAIT` resolves the document's own `__ifyDocument.done` — the promise the payload's entry settles when the
+     * RUN ends. For a chain that is minutes, and for a TEAM MEMBER it may be hours: a member that authenticated
+     * waits for assignments until the main session is over (organizer-contract §14–§21). Awaiting that here held
+     * the whole `POST /sessions/:id/start` response — and the cPanel's Start with it — for the payload's lifetime
+     * (the 10-minute `payloadTimeoutMs` was the only thing that ever ended it). A live three-child run proved it:
+     * the page opened, the payload ran, the plan was declared, and the request never came back.
+     *
+     * So the wait is BOUNDED: a payload that fails to LOAD settles `done` at once (a throw during evaluation), and
+     * that refusal is preserved exactly as it was. A payload that is still running after the grace period is
+     * INSTALLED AND RUNNING — which is what this call is about — and its outcome is left to the run itself (its
+     * own log, its own progress and its own Organizer reports). Nothing about the release of the browser, the
+     * execution identity or the injection is shortened: those all happened above.
+     */
+    const awaited = evaluate(AWAIT, configured().payloadTimeoutMs).then((outcome) => ({ settled: true, outcome }));
+    /** A run that never settles must not become an unhandled rejection when the page closes. */
+    awaited.catch(() => {});
+    const outcome = await Promise.race([
+      awaited,
+      new Promise((resolve) => {
+        const timer = setTimeout(() => resolve({ settled: false, outcome: null }), LOAD_GRACE_MS);
+        if (typeof timer.unref === 'function') timer.unref();
+      })
+    ]);
+    if (outcome.settled === true && outcome.outcome && outcome.outcome.ok === false) {
+      return refusal(
+        outcome.outcome.code ?? 'script_failed',
+        outcome.outcome.message ?? 'a payload script failed',
+        { script: outcome.outcome.script ?? null, stage: 'PAYLOAD' }
+      );
     }
 
     currentUrl = target.url() || url;
@@ -848,7 +1024,7 @@ export function createBrowserRuntime({
       payloadVersion: active.version,
       url: currentUrl,
       tabId: localTabId,
-      scripts: Array.isArray(outcome?.scripts) ? outcome.scripts : routed.names,
+      scripts: Array.isArray(outcome?.outcome?.scripts) ? outcome.outcome.scripts : routed.names,
       at: iso()
     };
 

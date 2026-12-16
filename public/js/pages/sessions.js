@@ -89,8 +89,21 @@ const GROUP_ACTIONS = Object.freeze({ start: 'start', stop: 'stop' });
  */
 const GROUP_OPERATION_TIMEOUT_MS = 20000;
 
-/** The tabs this page is allowed to have. */
-const TABS = [{ id: 'sessions', title: 'Sessions', iconName: 'sessions' }];
+/**
+ * THE TWO LISTS OF THE SESSIONS PAGE, and they are never mixed.
+ *
+ * **Sessions GR** holds the MAIN sessions: a management row over a batch, which owns no browser, holds members and
+ * draws the group card. **Sessions SN** holds the SINGLE sessions: one local profile, one proxy, one persistent
+ * browser each.
+ *
+ * THEY ARE CLASSIFIED BY THE SERVER'S OWN FACT — `groupId` — and by nothing else: not a label, not a name prefix, not
+ * which list happened to arrive first. One predicate (`standaloneSessions`) decides the SN tab and the complement
+ * decides GR, so a session cannot appear in both.
+ */
+const TABS = [
+  { id: 'groups', title: 'Sessions GR', iconName: 'sessions' },
+  { id: 'sessions', title: 'Sessions SN', iconName: 'sessions' }
+];
 
 /**
  * THE GALLERY'S CARD BOX — one width for every card, and the stylesheet's `.session-gallery` modifier
@@ -120,7 +133,29 @@ export default {
     );
 
     // ---- the tab strip: ONE shared component, the same one Profiles and Proxies use -----------
-    const tabs = createTabs({ tabs: TABS, ariaLabel: 'Session sections', initial: 'sessions' });
+    /**
+     * THE TWO GALLERIES ARE ASSIGNED, NOT CONST-DECLARED, because the strip is created first (its panels are where
+     * they live) and `createTabs` selects its initial tab immediately — which calls `onSelect` before those
+     * declarations would have run. A `let` that starts null makes that ordering explicit instead of a temporal dead
+     * zone, and every use below is after the assignment.
+     */
+    let groupsGallery = null;
+    let sessionsGallery = null;
+
+    const tabs = createTabs({
+      tabs: TABS,
+      ariaLabel: 'Session sections',
+      initial: 'sessions',
+      /**
+       * A HIDDEN PANEL CANNOT BE MEASURED, so the gallery it holds must be re-measured the moment its tab becomes
+       * visible — otherwise the page it shows keeps the capacity it had while it was invisible (one column), and its
+       * pager would be wrong for the width it now has. Selecting is the only event that can make that true.
+       */
+      onSelect: (id) => {
+        const target = id === 'groups' ? groupsGallery : sessionsGallery;
+        target?.resize();
+      }
+    });
     root.append(tabs.element);
 
     // ---- page-local state: what the DIALOGS need, never a copy of a session -------------------
@@ -166,25 +201,60 @@ export default {
     }
 
     const sessionsPanel = tabs.panels.get('sessions');
+    const groupsPanel = tabs.panels.get('groups');
     const noticeHost = el('div', { class: 'session-notice' });
 
     /**
-     * THE PARENT CONTAINERS' HOST — a region of its own, above the gallery.
+     * A MAIN SESSION IS A CARD LIKE ANY OTHER — inside its own gallery, with the SAME pagination component.
      *
-     * A parent is not a gallery card: it HOLDS cards. Keeping the parents out of the gallery means the
-     * gallery keeps doing the one thing it does (a page of session cards, measured and paginated), while a
-     * parent can be as tall as its children need.
+     * This used to be a plain list above the session gallery, which meant a group had no page of its own and the two
+     * lists shared a scroll. Two galleries of the SAME component (`createCardGallery`) is the one implementation:
+     * the same capacity measurement, the same pager, the same clamping when the dataset shrinks, and the same
+     * "nothing here yet" slot. Each tab pages its OWN collection, so a count on one tab can never be read from the
+     * other's dataset.
+     *
+     * `groupNodes` is kept because a group is UPDATED in place (`node.update(...)`) far more often than the
+     * collection changes: the gallery's signature for a group is its id, so a repaint keeps the node it already has
+     * and the card's own `update` moves the numbers.
      */
-    const groupsHost = el('div', { class: 'session-group-list', role: 'list', 'aria-label': 'Session groups' });
-    /** group id → the parent card currently on screen. */
     const groupNodes = new Map();
+
+    groupsGallery = createCardGallery({
+      className: 'card-gallery session-gallery session-group-gallery',
+      pagerClassName: 'card-gallery-pager session-pager',
+      ariaLabel: 'Main sessions',
+      minCard: CARD.min,
+      gap: CARD.gap,
+      rowsPerPage: CARD.rows,
+      label: 'main sessions',
+      key: (group) => group.id,
+      signature: (group) => group.id,
+      card: (group) => {
+        const node = groupCardOf(group);
+        groupNodes.set(group.id, node);
+        return node;
+      },
+      empty: () =>
+        emptyState({
+          title: 'No main sessions yet',
+          message:
+            'A main session is created by starting more than one session at once: it holds them, and it runs their shared workflow.',
+          action: actionButton('New session', {
+            size: 'sm',
+            kind: 'primary',
+            run: async () => openCreate()
+          })
+        })
+    });
+
+    groupsPanel.append(groupsGallery.element);
 
     /**
      * THE GALLERY: the shared component, with its own page index and capacity. A card is ADDED or REMOVED
      * through it; an UPDATE never goes through it, because the card patches itself in place.
      */
-    const sessionsGallery = createCardGallery({
-      className: 'card-gallery session-gallery',
+    sessionsGallery = createCardGallery({
+      className: 'card-gallery session-gallery session-single-gallery',
       pagerClassName: 'card-gallery-pager session-pager',
       ariaLabel: 'Sessions',
       minCard: CARD.min,
@@ -199,46 +269,35 @@ export default {
       signature: (session) => JSON.stringify(session),
       card: (session) => cardOf(session),
       /**
-       * THE EMPTY STATE IS DECIDED BY THE WHOLE PAGE, NEVER BY THIS GALLERY'S SLICE.
-       *
-       * The gallery holds only the STANDALONE sessions; `pageHasContent()` also counts the PARENT containers,
-       * which are painted in their own region above. A page whose only cards are parents is not an empty page,
-       * so the slot then holds a hidden placeholder instead of printing "No sessions yet" underneath cards
-       * that plainly exist. Every change to the page's content re-runs this through `repaintGallery()`.
+       * THE EMPTY STATE IS THIS TAB'S OWN. The gallery holds only the STANDALONE sessions and pages only them, so
+       * "nothing here yet" is exactly "no single session exists" — the main sessions are another tab's collection and
+       * cannot fill this slot (or be hidden by it).
        */
       empty: () =>
-        pageHasContent()
-          ? el('div', { class: 'session-empty-slot', hidden: 'hidden', 'aria-hidden': 'true' })
-          : emptyState({
-              title: 'No sessions yet',
-              message:
-                'Create one: it gets its own persistent Chrome profile, so its cookies and sign-ins survive a stop.',
-              action: actionButton('New session', {
-                size: 'sm',
-                kind: 'primary',
-                run: async () => openCreate()
-              })
-            })
+        emptyState({
+          title: 'No sessions yet',
+          message:
+            'Create one: it gets its own persistent Chrome profile, so its cookies and sign-ins survive a stop.',
+          action: actionButton('New session', {
+            size: 'sm',
+            kind: 'primary',
+            run: async () => openCreate()
+          })
+        })
     });
 
-    /** The STANDALONE sessions — the gallery's collection, stated once so nothing can disagree with it. */
+    /**
+     * THE SAME CLASSIFICATION, TWICE — and it is the SERVER's `groupId` that decides it.
+     *
+     * `standaloneSessions()` is the SN tab's whole dataset; a main session is what the group list holds. One session
+     * can never be in both, because the two predicates are `!groupId` and "the group row's own children".
+     */
     function standaloneSessions() {
       return sessionState.list().filter((session) => !session.groupId);
     }
 
-    /**
-     * Whether the PAGE has anything on it at all: a standalone card, or a parent container.
-     *
-     * This is the ONE rule behind the empty state. It is deliberately about the PAGE, not about one region:
-     * two regions paint two kinds of card, and "nothing here yet" is only true when BOTH are empty.
-     */
-    function pageHasContent() {
-      return standaloneSessions().length > 0 || sessionState.groups().length > 0;
-    }
-
-
     const gallery = sessionsGallery.grid;
-    sessionsPanel.append(noticeHost, groupsHost, sessionsGallery.grid, sessionsGallery.pager);
+    sessionsPanel.append(noticeHost, sessionsGallery.grid, sessionsGallery.pager);
     gallery.append(loadingState('Loading sessions\u2026'));
 
     // ---- the ONE initial read --------------------------------------------------------------
@@ -298,26 +357,27 @@ export default {
         // A creation touches ONE card — or one parent, when the new session belongs to a group.
         const created = sessionId ? sessionState.get(sessionId) : null;
         if (created?.groupId) {
-          paintGroups(created.groupId);
-          // A NEW PARENT IS CONTENT: the empty state goes NOW, not at the next full paint.
-          repaintGallery();
+          // A NEW CHILD CAN ALSO HAVE CREATED ITS MAIN SESSION: the group gallery is re-read (one page of it), and
+          // that group's card is patched in place if it is already on screen.
+          paintGroups();
+          updateGroupCard(created.groupId);
           return;
         }
         // A STANDALONE session is APPENDED by the gallery, so the cards already on screen keep their DOM (and
         // the focus, scroll and progress they hold). If the new card belongs on another page the gallery
         // reconciles instead — either way the collection is the state layer's.
         sessionsGallery.render({
-          items: sessionState.list().filter((entry) => !entry.groupId),
+          items: standaloneSessions(),
           change: sessionId ? { type: 'add', id: sessionId } : null
         });
         return;
       }
 
-      // A PARENT CONTAINER appeared, changed or went: only the parent region is touched — and the gallery's
-      // empty slot, because whether the page has content just changed with it.
+      // A MAIN SESSION appeared, changed or went: only the GR gallery is touched — it is its own collection,
+      // paged by its own pager, so the SN tab's cards and counts are untouched by it.
       if (change === 'groups') {
-        paintGroups(sessionId || null);
-        repaintGallery();
+        paintGroups();
+        if (sessionId) updateGroupCard(sessionId);
         return;
       }
 
@@ -341,12 +401,27 @@ export default {
     });
 
     // ---- the stream: the sound of a frame, and a re-read after a reconnection ---------------
-    const unsubscribeFrames = sessionStream.subscribeFrames((payload) => {
+    const unsubscribeFrames = sessionStream.subscribeFrames((payload, result) => {
       if (!payload || payload.type !== 'session.progress') return;
       const progress = payload.progress ?? null;
-      // THE SOUND TRAVELS WITH THE REPORT: a republished frame (`silent`) is not heard, and rendering
-      // never plays anything, so a repaint, a reconnect and a reload are quiet.
-      if (progress && silentProgress(payload) !== true && shouldPlayProgressAudio(progress)) audio.play(progress.audio);
+      /**
+       * THE SOUND TRAVELS WITH THE REPORT, AND ONLY WHEN THE REPORT IS NEWS.
+       *
+       * Three things silence it, and each is a different fact:
+       *   - a republished frame (`silent`) is the record changing shape (a reopen, a clear) — the payload
+       *     said nothing, so nothing is heard;
+       *   - a frame the state layer answered `unchanged` for is the SAME progress value arriving again (a
+       *     reconnect, a replay, a duplicate report): the sound it named was already played for that event;
+       *   - an event that names no sound the client ships is simply not played (the audio service answers
+       *     `unknown_type`), because rendering never invents audio.
+       *
+       * `audio.play` resolves with a result and never throws, so a refused autoplay cannot break the frame
+       * that carried it — and the frame has already been applied by the time this runs.
+       */
+      const changed = result === null || result === undefined ? true : result.change !== 'unchanged';
+      if (progress && changed && silentProgress(payload) !== true && shouldPlayProgressAudio(progress)) {
+        audio.play(progress.audio);
+      }
     });
 
     const unsubscribeConnection = sessionStream.subscribeConnection(({ state: live, reconnected }) => {
@@ -384,7 +459,10 @@ export default {
 
       resizeHandler = () => {
         if (!sessionsPanel.isConnected) return;
+        // BOTH galleries: a window resize changes the columns of whichever tab is on screen, and the other one is
+        // re-measured when it is selected again (`onSelect`).
         sessionsGallery.resize();
+        groupsGallery.resize();
       };
       window.addEventListener('resize', resizeHandler);
     }
@@ -483,64 +561,49 @@ export default {
           stop: (target) => runGroupAction(target, 'stop'),
           remove: (target) => deleteGroup(target),
           manage: (target) => openManage(target),
-          open: (target) => openCompletedChild(target)
+          open: (target) => openCompletedChild(target),
+          // THE OPERATOR'S HALF OF `action_required`: the server hands the SAME step back to the workflow.
+          resume: (target, step) => resumeGroupStep(target, step)
         }
       });
     }
 
     /**
-     * Paints the parent region from the state layer, reconciling in place.
+     * Paints the MAIN sessions from the state layer — one page of them, through the shared gallery.
      *
      * A parent that is still there keeps its NODE and is `update`d (its numbers are patched); only a parent that
-     * appeared or disappeared touches the region's structure.
+     * appeared or disappeared touches the gallery's structure, and only a change that pushes a card onto another page
+     * moves the pager. The collection is the state layer's, and the page size is the SAME as the single sessions'.
      */
-    function paintGroups(onlyId = null) {
+    function paintGroups() {
       const groups = sessionState.groups();
-      const wanted = new Set(groups.map((group) => group.id));
-
-      for (const [id, node] of [...groupNodes]) {
-        if (wanted.has(id)) continue;
-        node.remove();
-        groupNodes.delete(id);
+      groupsGallery.render({ items: groups });
+      /**
+       * EVERY CARD IS BROUGHT UP TO DATE WITHOUT BEING REBUILT. The gallery keeps the node it already had for a
+       * group id (its signature is the id), so the numbers, the proxy line and the workflow row move through the
+       * card's own `update` — a focused button or an open control on that card survives the paint.
+       */
+      for (const group of groups) updateGroupCard(group.id);
+      // A node the gallery no longer draws (a deleted group, a page it left) is not kept alive by this map.
+      for (const [id, node] of groupNodes) {
+        if (node.isConnected !== true) groupNodes.delete(id);
       }
-
-      if (onlyId && groupNodes.has(onlyId)) {
-        updateGroupCard(onlyId);
-        return;
-      }
-
-      let cursor = groupsHost.firstElementChild;
-      for (const group of groups) {
-        let node = groupNodes.get(group.id) ?? null;
-        if (!node) {
-          node = groupCardOf(group);
-          groupNodes.set(group.id, node);
-        } else {
-          node.update(groupPatch(group));
-        }
-        if (node !== cursor) groupsHost.insertBefore(node, cursor);
-        cursor = node.nextElementSibling;
-      }
-
-      groupsHost.hidden = groups.length === 0;
     }
 
     /** Patches ONE parent in place — its numbers, its proxy line, its busy state. */
     function updateGroupCard(groupId) {
       const node = groupId ? groupNodes.get(groupId) : null;
       const group = groupId ? sessionState.group(groupId) : null;
-      if (!node || !group) return false;
+      if (!node || !group || node.isConnected !== true) return false;
       node.update(groupPatch(group));
       return true;
     }
 
     /**
-     * Paints the whole collection from the state layer.
+     * Paints the whole page from the state layer.
      *
-     * Used only when the COLLECTION changes — a fresh read, a creation, a deletion. The gallery holds the
-     * STANDALONE sessions (a grouped session belongs to its parent's Manage view), and the parent region holds
-     * the groups. The empty state is answered by the gallery's own slot, from `pageHasContent()` — so the
-     * parents are painted FIRST and the gallery last, letting the slot see the page as it now is.
+     * Used only when the COLLECTION changes — a fresh read, a creation, a deletion. Each tab paints its OWN gallery,
+     * so a change to one collection never repaints (or re-pages) the other.
      */
     function paint() {
       paintGroups();
@@ -548,12 +611,10 @@ export default {
     }
 
     /**
-     * Re-renders the gallery from the state layer WITHOUT rebuilding its cards.
+     * Re-renders the single-session gallery from the state layer WITHOUT rebuilding its cards.
      *
-     * It exists for the EMPTY SLOT: that answer depends on the parents as well as the cards (see the gallery's
-     * `empty`), so every change to the page's content passes through here. The gallery reconciles by signature,
-     * so a card whose session did not change keeps its node — no flicker, no lost focus, no lost scroll — and
-     * a page that merely received a parent frame does not repaint its cards at all.
+     * The gallery reconciles by signature, so a card whose session did not change keeps its node — no flicker, no lost
+     * focus, no lost scroll — and a page that merely received a parent frame does not repaint its cards at all.
      */
     function repaintGallery() {
       sessionsGallery.render({ items: standaloneSessions() });
@@ -561,8 +622,10 @@ export default {
 
     /** The card currently on screen for a session, or null when it is on another gallery page. */
     function cardFor(sessionId) {
-      for (const node of sessionsPanel.querySelectorAll('.session-card')) {
-        if (node.dataset.session === sessionId) return node;
+      for (const panel of [sessionsPanel, groupsPanel]) {
+        for (const node of panel.querySelectorAll('.session-card')) {
+          if (node.dataset.session === sessionId) return node;
+        }
       }
       return null;
     }
@@ -624,7 +687,7 @@ export default {
 
     /** The page is visible again: make sure nothing was missed while it was hidden. */
     function wake() {
-      if (!sessionsPanel.isConnected) return;
+      if (!sessionsPanel.isConnected && !groupsPanel.isConnected) return;
       if (typeof document !== 'undefined' && document.hidden === true) return;
       sessionStream.start();
       replenish();
@@ -658,6 +721,7 @@ export default {
       }
       state.groupOps.clear();
       sessionsGallery.destroy();
+      groupsGallery.destroy();
       tabs.destroy();
     }
 
@@ -672,6 +736,43 @@ export default {
     /** Closes it, keeping the session and everything it owns. */
     async function stopSession(session) {
       return runAction(session, 'stop');
+    }
+
+    /**
+     * RESUMES ONE STEP THE MAIN SESSION'S WORKFLOW IS WAITING ON A PERSON FOR.
+     *
+     * The card shows the step as `Action required` and offers this one action, because nothing automatic may move it:
+     * a CAPTCHA, a one-time code or an account challenge is the operator's to clear. The answer carries the group as
+     * the server now sees it, so the card that offered the button is re-read from the SAME snapshot every other
+     * update uses — and if the scheduling pass already handed the step out, that is visible at once.
+     */
+    async function resumeGroupStep(group, step) {
+      const id = group?.id;
+      const name = typeof step === 'string' ? step : '';
+      if (!id || !name) return null;
+
+      let answer = null;
+      try {
+        answer = await api.post(`/api/session-groups/${seg(id)}/steps/${seg(name)}/resume`, {});
+      } catch (error) {
+        toast(
+          'the step was not resumed',
+          error?.name === 'NetworkError' ? 'the local runtime did not answer' : error?.message ?? '',
+          'error'
+        );
+        return null;
+      }
+
+      if (answer?.ok !== true) {
+        toast('the step was not resumed', answer?.message ?? 'the server refused it', 'warning');
+        return answer ?? null;
+      }
+
+      if (answer.group) absorbGroup(answer.group);
+      paintGroups();
+      updateGroupCard(id);
+      ok('step resumed', `${name} is back in the workflow; the main session will hand it out again`);
+      return answer;
     }
 
     /**

@@ -95,7 +95,7 @@ check(/VISIBILITY_OPTIONS/.test(dialog), 'and both visibility segments remain av
 section(2, 'the parent card is COMPACT, and its children live in the Manage view');
 
 check(/sessionGroupCard\(/.test(pageCode), 'the page builds parents with the shared component');
-check(/session-group-list/.test(pageCode), 'in a region of its own');
+check(/groupsPanel/.test(pageCode) && /main sessions/.test(pageCode), 'in the GR tab of its own');
 check(/paintGroups\(/.test(pageCode) && /updateGroupCard\(/.test(pageCode), 'repainting one parent, not the page');
 check(/childrenOf\(/.test(pageCode), 'its children come from the state layer (live record first)');
 check(
@@ -143,7 +143,11 @@ section(5, 'the parent component shows seven facts and four actions — and noth
 
 check(/export function groupCounts\(/.test(group), 'the counts are a pure function of the children');
 check(/running === list\.length/.test(group), 'and the summary state comes from them');
-check(!/groupProgress|group-progress/.test(group), 'there is no aggregate progress on the card');
+check(
+  /import \{ groupProgressRegion, teamStepsRegion \} from '\.\/progress\.js'/.test(group),
+  'the card draws the SERVER aggregate through the shared progress renderer'
+);
+check(!/groupProgress\(|children\.reduce/.test(group), 'and never sums the children itself');
 check(!/childrenNode|session-group-children/.test(group), 'and no child list inside it');
 check(!/toggleChildren|setExpanded/.test(group), 'nothing to expand or collapse');
 check(!/Rotate/i.test(group), 'and NO rotation control');
@@ -209,7 +213,10 @@ check(
 // ------------------------------------------------------------------ [5.3] the SHARED shell
 section(5.3, 'the parent card is built with the SHARED card shell — there is no second one');
 
-check(/import \{ cardFields, cardShell \} from '\.\/card-shell\.js'/.test(group), 'it imports the shared shell and fields');
+check(
+  /import \{ cardFields, cardShell, setCardProgress \} from '\.\/card-shell\.js'/.test(group),
+  'it imports the shared shell, its fields and its progress seam'
+);
 check(/cardShell\(\{/.test(group), 'and composes the card with it');
 check(/cardFields\(\s*\[/.test(group), 'with the shared label/value rows');
 check(!/el\('article'|el\("article"|createElement\('article'\)/.test(group), 'and never builds a card element of its own', '');
@@ -219,13 +226,19 @@ check(
   ''
 );
 check(
-  ['Sessions', 'Running', 'Idle', 'Stopped', 'Failed', 'Profile', 'Proxy'].every((label) => new RegExp(`\\['${label}'`).test(group)),
-  'all seven facts are still there'
+  ['Sessions', 'Running', 'Idle', 'Stopped', 'Failed', 'Profile', 'Proxy', 'Appointment proxy'].every(
+    (label) => new RegExp(`\\['${label}'`).test(group)
+  ),
+  'all eight facts are still there'
+);
+check(
+  /appointmentProxy/.test(group) && /progress\?\.appointmentProxy/.test(group),
+  'and the appointment’s proxy is read from the children the payload reported it on'
 );
 check(/function update\(patch = \{\}\)/.test(group) && /card\.update = update/.test(group), 'and it is still patched in place (no rebuild)');
 
 // ------------------------------------------------------------------ [5.4] the session card design
-section(5.4, 'a parent is drawn as a SESSION CARD — same badge strip and fields, and NO progress');
+section(5.4, 'a parent is drawn as a SESSION CARD — same badge strip, same fields, the GROUP progress');
 
 check(
   /import \{ badge, el, setBusy \} from '\.\.\/core\/ui\.js'/.test(group),
@@ -233,7 +246,14 @@ check(
 );
 check(/badges: \[stateNode\]/.test(group), 'the card carries the shared BADGE STRIP (one derived state)');
 check(/stateNode\.className = `badge badge-\$\{spec\.tone\} session-state`/.test(group), 'with the session-state hook the cards share');
-check(!/progress:/.test(codeOf(group)), 'and NO progress region at all — a parent runs nothing', '');
+check(
+  /progress: groupProgressRegion\(view\.group\?\.progress \?\? null\)/.test(codeOf(group)),
+  'and the GROUP progress region, from the server`s aggregate'
+);
+check(
+  /setCardProgress\(card, progressStack\(aggregate, team\)\)/.test(codeOf(group)),
+  'patched in place when the aggregate moves, so the bar keeps its node'
+);
 const cardsCss = read('public/css/cards.css');
 check(
   /A PARENT IS A SESSION CARD WITHOUT THE PROGRESS REGION/.test(cardsCss),
@@ -265,8 +285,8 @@ section(5.4, 'the Sessions page paginates with the SHARED gallery — one implem
 
 check(/import \{ createCardGallery \} from '\.\.\/components\/gallery\.js'/.test(pageCode), 'it imports the shared gallery');
 check(
-  (pageCode.match(/createCardGallery\(/g) ?? []).length === 1,
-  'and creates exactly ONE for the standalone sessions',
+  (pageCode.match(/createCardGallery\(/g) ?? []).length === 2,
+  'and creates one per tab — the SAME component for both',
   String((pageCode.match(/createCardGallery\(/g) ?? []).length)
 );
 check(!/from '\.\.\/components\/pagination\.js'/.test(pageCode), 'it does not re-implement the pager');
@@ -343,6 +363,45 @@ check(/if \(event\.target === backdrop && topLayer\(\)\?\.id === id\)/.test(dial
 const css = readFileSync(new URL('../../public/css/app.css', import.meta.url), 'utf8');
 check(/\.modal-backdrop\.is-covered\s*\{\s*pointer-events:\s*none/.test(css), 'and CSS makes a covered layer unreachable');
 check(/\.modal-full\s*\{/.test(css) && /height:\s*100vh/.test(css), 'while the full-screen layer still fills the window');
+
+// ------------------------------------------------------------------ [8] the recovery surface
+section(8, 'the main session card shows the workflow in the SERVER’s words, and offers the one action a person owns');
+
+const progressUi = read('public/js/components/progress.js');
+check(/export function teamStepsRegion\(/.test(progressUi), 'the step row is one shared function');
+check(
+  /step\.presentation \?\? \{\}/.test(progressUi) && /presentation\.label/.test(progressUi),
+  'every word it prints comes from the server’s own presentation'
+);
+check(
+  /needs === 'user'/.test(progressUi),
+  'and only a step the server says needs a PERSON gets the Resume action'
+);
+check(/actionButton\('Resume'/.test(progressUi), 'which is the shared action button, not a second implementation');
+check(
+  /teamStepsRegion\(team/.test(codeOf(group)) && /team\.steps/.test(codeOf(group)),
+  'the main session card draws that row from `group.team` — the server’s team view'
+);
+check(
+  /onResume: typeof view\.handlers\.resume === 'function'/.test(codeOf(group)),
+  'and hands the operator’s Resume back to the page'
+);
+check(
+  /resume: \(target, step\) => resumeGroupStep\(target, step\)/.test(pageCode),
+  'the page wires it to the one route that resumes a step'
+);
+check(
+  /\/api\/session-groups\/\$\{seg\(id\)\}\/steps\/\$\{seg\(name\)\}\/resume/.test(pageCode),
+  'POST …/steps/:step/resume'
+);
+check(
+  /presentation\?\.key/.test(codeOf(group)),
+  'the card re-renders when a step’s presentation moves (Retrying → Running), not only when the counts do'
+);
+check(
+  /progress\?\.appointmentProxy/.test(codeOf(group)),
+  'the appointment proxy is read from the SERVER’s aggregate first'
+);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

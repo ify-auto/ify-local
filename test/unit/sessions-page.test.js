@@ -114,11 +114,14 @@ check(/createTabs\(/.test(pageCode), 'the page composes the shared tab strip');
 check(/role: 'tablist'/.test(tabsSource), 'which is a labelled tab list');
 check(/role: 'tabpanel'/.test(tabsSource), 'with a tab panel per tab');
 check(/entry\.panel\.hidden = !active/.test(tabsSource), 'switching tabs only hides the other panel');
-check((pageCode.match(/id: ['"]sessions['"], title: ['"]Sessions['"]/g) ?? []).length === 1, 'the only tab is Sessions');
 check(
-  (pageCode.match(/id: ['"](sessions|extensions)['"], title:/g) ?? []).length === 1,
-  'and there is exactly ONE tab',
-  String((pageCode.match(/id: ['"](sessions|extensions)['"], title:/g) ?? []).length)
+  (pageCode.match(/id: ['"](groups|sessions)['"], title:/g) ?? []).length === 2,
+  'the page has exactly TWO tabs — Sessions GR and Sessions SN',
+  String((pageCode.match(/id: ['"](groups|sessions)['"], title:/g) ?? []).length)
+);
+check(
+  /id: 'groups', title: 'Sessions GR'/.test(pageCode) && /id: 'sessions', title: 'Sessions SN'/.test(pageCode),
+  'the main sessions and the single sessions each get their own tab'
 );
 check(!/location\.(reload|assign|href)/.test(pageCode), 'and reloads or re-points nothing');
 /**
@@ -140,7 +143,10 @@ check(/session-actions/.test(cardSource), 'the actions live in a row of their ow
 // The page COMPOSES the shared gallery; the gallery owns the page index, the capacity and the observer.
 check(/session-pager/.test(pageCode), 'the pager has a host of its own, outside the grid');
 check(/createCardGallery\(/.test(pageCode), 'the page builds its galleries from the shared component');
-check(/items: sessionState\.list\(\)/.test(pageCode), 'a page is a slice of the ONE session collection');
+check(
+  /items: standaloneSessions\(\)/.test(pageCode),
+  'the single-session page is a slice of its OWN collection, never the whole list'
+);
 check(!/items: state\.extensions/.test(pageCode), 'there is no second collection to page');
 check(/new ResizeObserver\(/.test(gallerySource), 'capacity follows the rendered grid through a ResizeObserver');
 check(/export function capacityOf\(/.test(gallerySource), 'and is computed from the rendered columns, not from a constant');
@@ -149,9 +155,17 @@ check(
   'a capacity change repaints with the new capacity'
 );
 check(
-  (pageCode.match(/createCardGallery\(/g) ?? []).length === 1,
-  'the page holds ONE gallery, for sessions',
+  (pageCode.match(/createCardGallery\(/g) ?? []).length === 2,
+  'BOTH tabs are built from the SAME pagination component — one for main sessions, one for single sessions',
   String((pageCode.match(/createCardGallery\(/g) ?? []).length)
+);
+check(
+  /items: (sessionState\.groups\(\)|groups)/.test(pageCode),
+  'and the main sessions are paged by that component, on their own dataset'
+);
+check(
+  (pageCode.match(/rowsPerPage: CARD\.rows/g) ?? []).length === 2,
+  'with the SAME page size on both tabs'
 );
 
 // ------------------------------------------------------------------ [4] what a card shows
@@ -450,6 +464,26 @@ check(/\.badge\(\)/.test(card), 'the badge is the browser state');
 check(!/\/api\/extensions/.test(page), 'the page reads no extension inventory');
 check(!/\/api\/extension\/control/.test(page), 'and sends no extension control action');
 check(!/extension/i.test(page), 'and no extension wording survives on the page');
+
+// ------------------------------------------------------------------ [9] the appointment's own egress
+section(9, "the card reports the proxy that made the appointment, and invents none");
+check(/Appointment proxy/.test(cardSource), "the card names the fact");
+check(
+  /progress\?\.appointmentProxy/.test(cardSource),
+  "and reads it from the payload's own progress report"
+);
+check(
+  /if \(view\.session\?\.progress\?\.appointmentProxy\)/.test(cardSource),
+  "the row exists ONLY when a payload reported one (no 'not reported' on every card)"
+);
+check(
+  /appointmentProxyChanged/.test(cardSource),
+  "and the field list is rebuilt when that value appears or changes"
+);
+check(
+  /created through \$\{id\}/.test(cardSource),
+  "the tooltip says the payload keeps the appointment when it rotates"
+);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 listener.close();

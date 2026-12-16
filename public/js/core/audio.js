@@ -1,20 +1,25 @@
 /**
- * NOTIFICATION SOUNDS — the five MP3s that ship with this client, and the rules for playing them.
+ * NOTIFICATION SOUNDS — the MP3s that ship with this client, and the rules for playing them.
  *
- * THE PAYLOAD CHOOSES A LOGICAL NAME, never a filename and never a URL: `notification`, `notice`,
- * `error`, `warning`, `success`. This module is the ONE place those names become files, so no page can
- * invent a sixth sound and no event can point the panel at a remote URL. An unknown (or missing) name is
+ * THE PAYLOAD CHOOSES A LOGICAL NAME, never a filename and never a URL. The vocabulary is fixed here (and
+ * in `src/media/audio.js`, which the server validates against): `success`, `accept`, `done`, `next`, `in`,
+ * `out`, `deny`, `error`, `stuck`, `notice`, `notification` — plus `warning`, which older payloads still ask
+ * for and whose file still ships. This module is the ONE place those names become files, so no page can
+ * invent a twelfth sound and no event can point the panel at a remote URL. An unknown (or missing) name is
  * simply not played — it is not an error, and it never blocks the progress update it arrived with.
  *
- * EVERY PROGRESS EVENT THAT NAMES A SOUND IS HEARD. A progress report is a thing the payload SAID, so two
- * reports that happen to repeat a status word are two events, not one: a payload that reports
- * `success`/`success`/`success` for three steps plays three sounds. Suppressing a repeat would silently
- * swallow the sounds the payload attached, and the status word is not a substitute for the event — the
- * message, the numbers and the step list move while the status stays the same.
+ * ONE SOUND PER EVENT, AND THE SAME SOUND NEVER LAYERS ITSELF. A progress report is a thing the payload
+ * SAID, so two reports that happen to repeat a status word are two events: a payload that reports
+ * `success`/`success` for two steps plays its sound for each. What is NOT heard twice is the SAME event: the
+ * server marks a bookkeeping republish `silent` (a stop reopening a finished display, a clear, a reconnect, a
+ * page repaint), and the page only calls `play()` for a frame that actually changed the record — so a
+ * re-delivered frame is never heard again.
  *
- * WHAT IS *NOT* HEARD: a bookkeeping republish of the stored value (a stop reopening a finished display, a
- * cleared progress, a page repaint, a reconnect). Those frames carry `silent: true`, so a surface can tell
- * "the payload reported this" from "the record changed shape". Rendering never plays anything.
+ * THE PLAYBACK POLICY, stated once: a sound that names the one already playing RESTARTS it (the newest event
+ * is the one that matters, and four skipped steps do not stack four copies of the same refusal); a DIFFERENT
+ * sound plays immediately, beside it, because it carries different information and delaying it would report
+ * the workflow later than it happened. Nothing waits in a queue, so no sound plays after the moment it
+ * describes — and a refused or failing sound is a result, never an interruption of the progress it came with.
  *
  * AUTOPLAY: a browser may refuse `play()` before a user gesture. That refusal is caught and reported as a
  * result — never thrown — so a blocked sound can never stop a progress update. `prime()` is the optional
@@ -24,14 +29,31 @@
 /** Where the local server serves the shipped sounds. */
 export const AUDIO_BASE = '/media/';
 
-/** The five logical names a progress event may ask for, and the actual file each one uses. */
-export const AUDIO_FILES = Object.freeze({
-  notification: 'notification.mp3',
-  notice: 'notice.mp3',
-  error: 'error.mp3',
-  warning: 'warning.mp3',
-  success: 'success.mp3'
-});
+/** The sound names a progress event may ask for — the same list the server validates. */
+export const AUDIO_TYPES = Object.freeze([
+  'success',
+  'accept',
+  'done',
+  'next',
+  'in',
+  'out',
+  'deny',
+  'error',
+  'stuck',
+  'notice',
+  'notification'
+]);
+
+/** Names an older payload may still request (`warning.mp3` still ships). Accepted, never advertised. */
+export const LEGACY_AUDIO_TYPES = Object.freeze(['warning']);
+
+/** name → file. The one mapping on this side of the wire. */
+export const AUDIO_FILES = Object.freeze(
+  Object.fromEntries([...AUDIO_TYPES, ...LEGACY_AUDIO_TYPES].map((name) => [name, `${name}.mp3`]))
+);
+
+/** How long a sound is considered "still playing" when its element never reports a length (ms). */
+export const AUDIO_SLOT_MS = 4000;
 
 /**
  * The local URL for a logical audio type, or null when this client has no such sound.
@@ -90,6 +112,11 @@ export function createAudioService({ AudioCtor = globalThis.Audio } = {}) {
   const elements = new Map();
   let primed = false;
 
+  /** The sound started most recently (its logical name), or null once it ended or failed. */
+  let playing = null;
+  /** Clears `playing` when an element never reports its own end. */
+  let slotTimer = null;
+
   function elementFor(type) {
     const url = audioUrl(type);
     if (!url || typeof AudioCtor !== 'function') return null;
@@ -101,31 +128,106 @@ export function createAudioService({ AudioCtor = globalThis.Audio } = {}) {
     return elements.get(url);
   }
 
+  /** Forgets the playing sound, so the next distinct event starts cleanly. Safe to call twice. */
+  function release() {
+    if (slotTimer !== null) {
+      clearTimeout(slotTimer);
+      slotTimer = null;
+    }
+    playing = null;
+  }
+
   /**
-   * Plays one sound. Resolves to a result, never rejects.
-   *
-   * @param {unknown} type - the payload's logical name
-   * @returns {Promise<{ok: true}|{ok: false, reason: string, error?: string}>}
+   * Starts one sound. Never throws: a refusal is returned as a result by the caller that asked for it, and
+   * the progress update it came with has already been applied.
    */
-  async function play(type) {
+  function start(type) {
     const audio = elementFor(type);
-    if (!audio) return { ok: false, reason: 'unknown_type' };
+    if (!audio) {
+      if (playing === type) release();
+      return Promise.resolve({ ok: false, reason: 'unknown_type' });
+    }
+    playing = type;
+    /**
+     * A REAL media element says when it ended; a STUB (a test double, an exotic host) may not. An element
+     * without an event API is treated as finished as soon as `play()` settles, so the recorded state stays
+     * honest; a real browser fires `ended`, and the timer is the fallback for one that never does.
+     */
+    const reportsEnd = typeof audio.addEventListener === 'function';
+    const finish = () => {
+      if (playing === type) release();
+    };
+    if (reportsEnd) {
+      try {
+        audio.addEventListener('ended', finish, { once: true });
+      } catch {
+        // An element that refuses a listener is treated as one without the API.
+      }
+    }
     try {
       // A sound is always audible; `prime()` may still be flipping its own elements back from muted.
       audio.muted = false;
       audio.currentTime = 0;
-      await audio.play();
-      return { ok: true };
+      const started = audio.play();
+      const length = Number(audio.duration);
+      const ms = Number.isFinite(length) && length > 0 ? length * 1000 : AUDIO_SLOT_MS;
+      if (slotTimer !== null) clearTimeout(slotTimer);
+      slotTimer = setTimeout(finish, ms + 50);
+      if (typeof started === 'object' && started && typeof started.then === 'function') {
+        return started.then(
+          () => {
+            if (!reportsEnd) finish();
+            return { ok: true };
+          },
+          (error) => {
+            // NotAllowedError is the autoplay refusal a gesture can clear. A decode, unsupported
+            // source or interrupted play is not fixed by another gesture, so it is a different reason
+            // and the notification center will not queue it for a retry.
+            finish();
+            return {
+              ok: false,
+              reason: error?.name === 'NotAllowedError' ? 'blocked' : 'unavailable',
+              error: error?.name ?? String(error)
+            };
+          }
+        );
+      }
+      if (!reportsEnd) finish();
+      return Promise.resolve({ ok: true });
     } catch (error) {
-      // NotAllowedError is the autoplay refusal a gesture can clear. A decode, unsupported
-      // source or interrupted play is not fixed by another gesture, so it is a different reason
-      // and the notification center will not queue it for a retry.
-      return {
-        ok: false,
-        reason: error?.name === 'NotAllowedError' ? 'blocked' : 'unavailable',
-        error: error?.name ?? String(error)
-      };
+      finish();
+      return Promise.resolve({ ok: false, reason: 'unavailable', error: error?.name ?? String(error) });
     }
+  }
+
+  /**
+   * Plays one sound. Resolves to a result, never rejects.
+   *
+   * - the SAME sound that is already playing is RESTARTED (one refusal is heard once, not four times);
+   * - a DIFFERENT sound plays immediately, beside it, because it carries different information;
+   * - an unknown name → `{ ok: false, reason: 'unknown_type' }` and nothing is played.
+   *
+   * @param {unknown} type - the payload's logical name
+   * @returns {Promise<{ok: true, played: true, restarted?: true}|{ok: false, reason: string, error?: string}>}
+   */
+  async function play(type) {
+    const audio = elementFor(type);
+    if (!audio) return { ok: false, reason: 'unknown_type' };
+    const name = String(type).trim().toLowerCase();
+    const restarted = playing === name;
+    const result = await start(name);
+    return result.ok ? { ...result, played: true, ...(restarted ? { restarted: true } : {}) } : result;
+  }
+
+  /** The element `ended` handler: the sound is over. */
+  function ended(type) {
+    if (playing !== type) return;
+    release();
+  }
+
+  /** What is playing (and whether the page has been unlocked), for a surface and a test to read. */
+  function state() {
+    return { playing, primed };
   }
 
   /**
@@ -175,5 +277,5 @@ export function createAudioService({ AudioCtor = globalThis.Audio } = {}) {
     return { ok: true, primed: true };
   }
 
-  return { play, prime, urlFor: audioUrl };
+  return { play, prime, urlFor: audioUrl, ended, state, release };
 }

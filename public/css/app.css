@@ -2333,6 +2333,16 @@ table.table tbody tr:hover td {
   white-space: nowrap;
 }
 
+/* THE EGRESS THAT MADE THE APPOINTMENT — a fact of its own, and the reason a rotation is safe to watch: the
+   address here stays put while the Proxy row above moves. It reads as an ID the payload reported, so it is
+   monospaced and never wrapped mid-token. */
+.session-appointment-proxy {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 /* THE COPY CONTROL beside the egress: a quiet text button, because the field is a VALUE and this is a
    convenience on it — not a card action. It is drawn only when there is a proxy to copy, and it copies
    `host:port:user:pass` from the one route that answers with it. */

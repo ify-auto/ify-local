@@ -262,8 +262,18 @@ export function sessionCard({
   });
   const proxyValue = el("span", { class: "session-proxy-cell" });
   const errorValue = el("div", { class: "session-error-cell" });
+  /**
+   * THE EGRESS THAT CREATED THE APPOINTMENT this session holds — `progress.appointmentProxy`, reported by the
+   * payload when a booking succeeds (and re-reported after a repair).
+   *
+   * It is a DIFFERENT FACT from the Proxy above: that one is where the browser goes out NOW, and a rotation
+   * changes it; this one is where the appointment was made, and the payload KEEPS that appointment across
+   * rotations. Two different addresses on the two rows is therefore normal, not a contradiction.
+   */
+  const appointmentProxyValue = el("span", { class: "session-appointment-proxy" });
   fillProxyCell();
   fillErrorCell();
+  fillAppointmentProxyCell();
 
   // ---- the actions ---------------------------------------------------------
   const toggle = actionButton(isStopAction() ? "Stop" : "Start", {
@@ -451,7 +461,15 @@ export function sessionCard({
       : "launch its browser on the manifest's target and run the payload";
   }
 
-  /** The proxy cell: the egress, the copy control, plus the one note that applies while it runs. */
+  /**
+   * THE PROXY CELL: the egress IN FORCE, the copy control, and — when a change is waiting — the egress the
+   * operator asked for.
+   *
+   * `session.proxy` is the one the browser is really going out through (`src/session/session.js` decides
+   * that), so a rotation that has not reached the relay never makes this line claim a new address.
+   * `session.selectedProxy` is the one waiting to be applied; naming it here is what tells the operator which
+   * change is pending instead of leaving them to guess.
+   */
   function fillProxyCell() {
     const current = view.session;
     const copy =
@@ -465,13 +483,19 @@ export function sessionCard({
             onclick: () => view.handlers.copyProxy?.(view.session),
           })
         : "";
+    const pending = current?.selectedProxy ?? null;
+    const pendingLabel = pending
+      ? pending.label || `${pending.host}:${pending.port}`
+      : "";
     proxyValue.replaceChildren(
       proxyLine(current),
       copy,
-      isOpen() &&
-        current?.appliedProxyId &&
-        current.appliedProxyId !== current.proxyId
-        ? el("span", { class: "session-proxy-note", text: "restart to apply" })
+      pending
+        ? el("span", {
+            class: "session-proxy-note",
+            text: `→ ${pendingLabel} (applies at the next start)`,
+            title: `${pending.scheme ?? "http"}://${pending.host}:${pending.port} is selected but not applied yet`,
+          })
         : "",
     );
   }
@@ -483,6 +507,24 @@ export function sessionCard({
     return Boolean(row);
   }
 
+  /**
+   * THE APPOINTMENT-PROXY CELL: the egress the booking was made through, or an EMPTY cell when nothing has been
+   * reported yet.
+   *
+   * The row exists only when there is something to show — the same rule the Message row follows — because most
+   * of a session's life has no appointment behind it yet, and an "Appointment proxy — not reported" row on every
+   * card is noise. `null`/absent/empty progress all read the same way: nothing to say.
+   */
+  function fillAppointmentProxyCell() {
+    const reported = view.session?.progress?.appointmentProxy;
+    const id = typeof reported === "string" ? reported.trim() : "";
+    appointmentProxyValue.textContent = id;
+    appointmentProxyValue.title = id
+      ? `the appointment this session holds was created through ${id} — the payload keeps it when it rotates`
+      : "";
+    return Boolean(id);
+  }
+
   /** The body's field list. The Message row exists ONLY when there is a message to show. */
   function buildFields() {
     const entries = [
@@ -490,6 +532,10 @@ export function sessionCard({
       ["Profile", profileValue],
       ["Proxy", proxyValue],
     ];
+    // THE APPOINTMENT'S OWN EGRESS: shown the moment a payload reports it, and never invented otherwise.
+    if (view.session?.progress?.appointmentProxy) {
+      entries.push(["Appointment proxy", appointmentProxyValue]);
+    }
     if (view.session?.error) entries.push(["Message", errorValue]);
     return cardFields(entries);
   }
@@ -548,9 +594,17 @@ export function sessionCard({
       before?.localProfileId !== nextSession?.localProfileId;
     const proxyChanged =
       !same(before?.proxy, nextSession?.proxy) ||
+      !same(before?.selectedProxy, nextSession?.selectedProxy) ||
       before?.proxyId !== nextSession?.proxyId ||
       before?.appliedProxyId !== nextSession?.appliedProxyId;
     const errorChanged = !same(before?.error, nextSession?.error);
+    /**
+     * A BOOKING'S EGRESS IS NEWS ONLY ONCE. `progress` is replaced wholesale on every report, so the comparison
+     * is on the VALUE — otherwise every step of the run would rebuild the field list for nothing.
+     */
+    const appointmentProxyChanged =
+      (before?.progress?.appointmentProxy ?? null) !==
+      (nextSession?.progress?.appointmentProxy ?? null);
     const actionsChanged = !same(before?.actions, nextSession?.actions);
     const nameChanged =
       (before?.label || before?.id) !== (nextSession?.label || nextSession?.id);
@@ -594,6 +648,13 @@ export function sessionCard({
     if (errorChanged) {
       fillErrorCell();
       // The ROW LIST changes shape (a failure appeared, or was cleared): rebuild the fields region only.
+      const nextFields = buildFields();
+      fieldsNode.replaceWith(nextFields);
+      fieldsNode = nextFields;
+    } else if (appointmentProxyChanged) {
+      // The same rebuild for the other row that comes and goes: a booking was reported (or a repair re-reported
+      // a different egress), so the field list is re-made — one card's body, never the gallery.
+      fillAppointmentProxyCell();
       const nextFields = buildFields();
       fieldsNode.replaceWith(nextFields);
       fieldsNode = nextFields;

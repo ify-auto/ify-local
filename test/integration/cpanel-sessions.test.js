@@ -438,7 +438,23 @@ const FIXTURES = `
             id: groupId, label: body.label ?? '', mode: body.mode ?? 'headful',
             localProfileId: profile.id, includeProxy: body.includeProxy === true,
             children: created,
-            counts: { total: created.length, running: 0, idle: created.length, stopped: 0, failed: 0 }
+            counts: { total: created.length, running: 0, idle: created.length, stopped: 0, failed: 0 },
+            /**
+             * THE PARENT'S OWN AGGREGATE, as the server computes it (groupStatus().progress). The fixture
+             * describes what a half-done batch really looks like: one step finished out of the two each child
+             * declared — so a card that renders it can be checked against exact numbers rather than "something
+             * appeared".
+             */
+            progress: {
+              children: { total: created.length, running: 0, idle: created.length, stopped: 0, failed: 0, completed: 0 },
+              steps: { total: 4, pending: 3, running: 0, success: 1, done: 0, skip: 0, fail: 0, blocked: 0, stopped: 0 },
+              current: 1,
+              total: 4,
+              percent: 25,
+              status: 'mixed',
+              message: '0 of 2 sessions completed (step 1 of 4)',
+              at: new Date().toISOString()
+            }
           }
         : null;
 
@@ -594,6 +610,19 @@ try {
       setTimeout(() => rej(new Error('evaluate timed out')), 20000);
     });
 
+  /**
+   * LET THE NEXT FRAME RUN.
+   *
+   * The gallery measures its grid through a ResizeObserver, so a repaint caused by a tab switch or a viewport change
+   * lands AFTER the expression that caused it. Two frames is the shortest wait that guarantees the observer's
+   * callback and its paint have happened — reading the grid sooner would measure the previous layout.
+   */
+  const settle = () =>
+    evaluate(
+      `new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`,
+      true
+    );
+
   /** One raw DevTools command, for the things a page cannot do to itself (a viewport change). */
   const cdp = (method, params = {}) =>
     new Promise((res, rej) => {
@@ -640,10 +669,23 @@ try {
       })`
     )) ?? '{}'
   );
-  check(tabState.tabs?.length === 1, 'one tab button renders', JSON.stringify(tabState.tabs));
-  check(tabState.tabs?.[0]?.id === 'sessions', 'it is Sessions — the Extensions tab is gone', JSON.stringify(tabState.tabs));
-  check(tabState.tabs?.[0]?.selected === 'true', 'and it is selected', JSON.stringify(tabState.tabs));
-  check(tabState.panels?.join(',') === 'false', 'and its panel is visible', JSON.stringify(tabState.panels));
+  check(tabState.tabs?.length === 2, 'two tab buttons render', JSON.stringify(tabState.tabs));
+  check(
+    tabState.tabs?.map((tab) => tab.id).join(',') === 'groups,sessions',
+    'Sessions GR first, then Sessions SN — the Extensions tab is gone',
+    JSON.stringify(tabState.tabs)
+  );
+  check(
+    tabState.tabs?.map((tab) => tab.text).join(',') === 'Sessions GR,Sessions SN',
+    'with the two lists named as the operator sees them',
+    JSON.stringify(tabState.tabs?.map((tab) => tab.text))
+  );
+  check(tabState.tabs?.[1]?.selected === 'true', 'the single-session list is the one shown by default', JSON.stringify(tabState.tabs));
+  check(
+    tabState.panels?.join(',') === 'true,false',
+    'and exactly ONE panel is visible — the other list is hidden, not rebuilt',
+    JSON.stringify(tabState.panels)
+  );
 
   // THE EXTENSION SURFACE IS GONE FROM THIS PAGE: one tab, one gallery, no instance anywhere.
   const extensionSurface = JSON.parse(
@@ -658,7 +700,11 @@ try {
   );
   check(extensionSurface.cards === 0, 'no extension card exists anywhere on the page', String(extensionSurface.cards));
   check(extensionSurface.register === false, 'and no button mentions an extension');
-  check(extensionSurface.tabs.join(',') === 'sessions', 'one tab, one gallery', JSON.stringify(extensionSurface.tabs));
+  check(
+    extensionSurface.tabs.join(',') === 'groups,sessions',
+    'TWO lists, one tab each — and no third surface',
+    JSON.stringify(extensionSurface.tabs)
+  );
   check(extensionSurface.inventory === false, 'and no extension inventory was ever requested');
 
   // ------------------------------------------------------------------ [1] the gallery
@@ -666,7 +712,7 @@ try {
 
   const cards = JSON.parse(
     (await evaluate(
-      `JSON.stringify([...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].map((card) => ({
+      `JSON.stringify([...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].map((card) => ({
         id: card.dataset.session,
         state: card.querySelector('.session-state')?.textContent ?? '',
         name: card.querySelector('.session-name')?.textContent ?? '',
@@ -679,11 +725,11 @@ try {
 
   check(cards.length === 3, 'all three sessions are rendered', String(cards.length));
   check(
-    (await evaluate(`getComputedStyle(document.querySelector('#sessions-test-root .session-gallery')).display`)) === 'grid',
+    (await evaluate(`getComputedStyle(document.querySelector('#sessions-test-root .session-single-gallery')).display`)) === 'grid',
     'the gallery is a CSS grid'
   );
   check(
-    Number(await evaluate(`getComputedStyle(document.querySelector('#sessions-test-root .session-gallery')).gridTemplateColumns.split(' ').length`)) > 1,
+    Number(await evaluate(`getComputedStyle(document.querySelector('#sessions-test-root .session-single-gallery')).gridTemplateColumns.split(' ').length`)) > 1,
     'and it lays out more than one card per row'
   );
   check(cards.map((c) => c.state).sort().join(',') === 'IDLE,OPEN,STOP', 'the three states are shown verbatim', cards.map((c) => c.state).join(','));
@@ -694,9 +740,9 @@ try {
   const placeholders = JSON.parse(
     (await evaluate(
       `JSON.stringify({
-        states: document.querySelectorAll('#sessions-test-root .session-gallery > .state').length,
-        spinner: document.querySelectorAll('#sessions-test-root .session-gallery > .state .spinner').length,
-        cards: document.querySelectorAll('#sessions-test-root .session-gallery > .session-card').length
+        states: document.querySelectorAll('#sessions-test-root .session-single-gallery > .state').length,
+        spinner: document.querySelectorAll('#sessions-test-root .session-single-gallery > .state .spinner').length,
+        cards: document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card').length
       })`
     )) ?? '{}'
   );
@@ -740,11 +786,11 @@ try {
 
   const rawRefused = await evaluate(
     `(async () => {
-      const card = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-BBBB2222');
+      const card = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-BBBB2222');
       const button = [...card.querySelectorAll('button')].find((b) => b.textContent === 'Start');
       button.click();
       await new Promise((r) => setTimeout(r, 600));
-      const after = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-BBBB2222');
+      const after = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-BBBB2222');
       return JSON.stringify({
         state: after?.querySelector('.session-state')?.textContent ?? '',
         calls: window.__calls.filter((c) => c.url.includes('/start')).length
@@ -760,11 +806,11 @@ try {
 
   const rawStarted = await evaluate(
     `(async () => {
-      const card = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-CCCC3333');
+      const card = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-CCCC3333');
       const button = [...card.querySelectorAll('button')].find((b) => b.textContent === 'Start');
       button.click();
       await new Promise((r) => setTimeout(r, 800));
-      const after = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-CCCC3333');
+      const after = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-CCCC3333');
       return JSON.stringify({
         state: after ? after.querySelector('.session-state').textContent : 'missing',
         actions: after ? [...after.querySelectorAll('button')].map((b) => b.textContent) : [],
@@ -787,7 +833,7 @@ try {
 
   const rawProgress = await evaluate(
     `(() => {
-      const cardFor = (id) => [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === id);
+      const cardFor = (id) => [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === id);
       const read = (id) => {
         const card = cardFor(id);
         const fill = card ? card.querySelector('.session-progress-fill') : null;
@@ -935,7 +981,7 @@ try {
   const noProgressRow = JSON.parse(
     (await evaluate(
       `(() => {
-        const card = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-CCCC3333');
+        const card = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-CCCC3333');
         return JSON.stringify({
           hasRow: Boolean(card && card.querySelector('.card-shell-progress')),
           hasShell: Boolean(card && card.classList.contains('card-shell')),
@@ -1037,7 +1083,7 @@ try {
 
   const rawStopped = await evaluate(
     `(() => {
-      const cardFor = (id) => [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === id);
+      const cardFor = (id) => [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === id);
       const sessionId = 'SESSION-AAAA1111';
       const stream = window.__streams[0];
       const index = window.__sessions.findIndex((entry) => entry.id === sessionId);
@@ -1110,13 +1156,13 @@ try {
 
   const rawPatched = await evaluate(
     `(async () => {
-      const before = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')];
+      const before = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')];
       window.__kept = before.slice();
       const stream = window.__streams[0];
       const session = Object.assign({}, window.__sessions[0], { state: 'STOP', open: false });
       window.__sessions[0] = session;
       stream.emit('session.state', { type: 'session.state', sessionId: session.id, session });
-      const after = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')];
+      const after = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')];
       const target = after.find((c) => c.dataset.session === session.id);
       return JSON.stringify({
         count: after.length,
@@ -1142,11 +1188,11 @@ try {
   const added = JSON.parse(
     (await evaluate(
       `(() => {
-        window.__kept = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')];
+        window.__kept = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')];
         const created = { id: 'SESSION-EEEE5555', label: 'From the stream', state: 'IDLE', busy: false, localProfileId: null, proxy: null, error: null };
         window.__sessions.push(created);
         window.__streams[0].emit('session.created', { type: 'session.created', sessionId: created.id, session: created });
-        const after = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')];
+        const after = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')];
         return JSON.stringify({
           count: after.length,
           last: after[after.length - 1].dataset.session,
@@ -1164,7 +1210,7 @@ try {
     (await evaluate(
       `(() => {
         window.__streams[0].emit('session.removed', { type: 'session.removed', sessionId: 'SESSION-EEEE5555' });
-        const after = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')];
+        const after = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')];
         return JSON.stringify({ count: after.length, ids: after.map((c) => c.dataset.session) });
       })()`
     )) ?? '{}'
@@ -1175,7 +1221,7 @@ try {
 
   await evaluate(
     `(() => {
-      const card = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-BBBB2222');
+      const card = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-BBBB2222');
       [...card.querySelectorAll('button')].find((b) => b.textContent === 'Delete').click();
       return true;
     })()`
@@ -1197,7 +1243,7 @@ try {
   const afterDelete = JSON.parse(
     (await evaluate(
       `JSON.stringify({
-        count: document.querySelectorAll('#sessions-test-root .session-gallery > .session-card').length,
+        count: document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card').length,
         calls: window.__calls.filter((c) => c.method === 'DELETE').length
       })`
     )) ?? '{}'
@@ -1350,7 +1396,7 @@ try {
     String(hint)
   );
 
-  const cardsBefore = await evaluate(`document.querySelectorAll('#sessions-test-root .session-gallery > .session-card').length`);
+  const cardsBefore = await evaluate(`document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card').length`);
 
   await evaluate(
     `(() => {
@@ -1379,7 +1425,7 @@ try {
   );
 
   const bulkCards = await evaluate(
-    `[...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].map((node) => node.dataset.session)`
+    `[...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].map((node) => node.dataset.session)`
   );
   check(
     bulkCards.length === cardsBefore + 1,
@@ -1511,7 +1557,13 @@ try {
   check(last.label === '', 'and no label — it is optional', JSON.stringify(last.label));
   check(!('extensionId' in last), 'with no extension id anywhere', Object.keys(last).join(','));
 
-  // THE PARENT: ONE compact card — seven facts and four actions, and NO child cards inside it.
+  // THE MAIN SESSIONS HAVE THEIR OWN TAB: select it, so the card this section measures is the one on screen.
+  await evaluate(`(() => { document.querySelector('#sessions-test-root .tabs button[data-tab="groups"]').click(); return true; })()`);
+  await settle();
+
+  // THE PARENT: ONE compact card — eight facts and four actions, and NO child cards inside it.
+  // (`Appointment proxy` was added when the payload started keeping appointments across a rotation: the card is the one
+  // surface that says which proxy holds the appointment the group won.)
   const parent = JSON.parse(
     (await evaluate(
       `(() => {
@@ -1534,8 +1586,8 @@ try {
   );
   check(parent.present === true, 'a parent container is rendered', JSON.stringify(parent.present));
   check(
-    (parent.fields ?? []).map((field) => field.label).join('|') === 'Sessions|Running|Idle|Stopped|Failed|Profile|Proxy',
-    'with exactly the seven facts, in order',
+    (parent.fields ?? []).map((field) => field.label).join('|') === 'Sessions|Running|Idle|Stopped|Failed|Profile|Proxy|Appointment proxy',
+    'with exactly the eight facts, in order',
     JSON.stringify((parent.fields ?? []).map((field) => field.label))
   );
   check(
@@ -1584,12 +1636,55 @@ try {
     'it does not stretch across the panel',
     `${box.width}px in a ${box.panelWidth}px panel`
   );
+  // THE BOUND IS 520, not 360, because the card now carries ONE more thing: the group's own progress region
+  // (the status, the honest `current / total`, the bar and one counts line — ~115px at this width). It also
+  // shares the GALLERY's cell width with the session cards (it is a paginated card of its own now, not a
+  // full-width row above them), so a long value may wrap where it did not before. The intent of the check is
+  // unchanged and is the part that matters: a small card beside the others, with no child list, no nested
+  // cards and no dashboard.
   check(
-    box.height <= 360,
+    box.height <= 520,
     'and it stays short: no dashboard, no nested list',
     `${box.height}px tall`
   );
-  check(box.rows === 7, 'with exactly its seven facts', String(box.rows));
+  check(box.rows === 8, 'with exactly its eight facts', String(box.rows));
+
+  /**
+   * THE PARENT'S OWN PROGRESS IS ON THE CARD, with the SERVER's numbers — the same region a session card uses.
+   * The fixture says one step of four is decided, so a card that shows `1 / 4` and `25%` is reading the
+   * aggregate; a card that computed its own would have to guess (it holds no step rows at all).
+   */
+  const parentProgress = JSON.parse(
+    (await evaluate(
+      `(() => {
+        const card = document.querySelector('#sessions-test-root .session-group');
+        const region = card ? card.querySelector('.card-shell-progress .session-progress') : null;
+        const track = region ? region.querySelector('.session-progress-track') : null;
+        return JSON.stringify({
+          region: Boolean(region),
+          group: Boolean(region && region.classList.contains('is-group')),
+          status: region ? (region.querySelector('.session-progress-status')?.textContent ?? null) : null,
+          values: region ? (region.querySelector('.session-progress-values')?.textContent ?? null) : null,
+          percent: region ? (region.querySelector('.session-progress-percent')?.textContent ?? null) : null,
+          width: region ? Number.parseFloat(region.querySelector('.session-progress-fill')?.style.width ?? '') : null,
+          aria: track ? track.getAttribute('aria-valuetext') : null,
+          buckets: region ? (region.querySelectorAll('.session-progress-step').length === 0
+            ? (region.querySelector('.session-progress-message')?.textContent ?? null)
+            : [...region.querySelectorAll('.session-progress-step')].map((node) => node.dataset.bucket)) : []
+        });
+      })()`
+    )) ?? '{}'
+  );
+  check(parentProgress.region === true && parentProgress.group === true, 'and it carries the GROUP progress region');
+  check(parentProgress.status === 'mixed', 'with the server`s own status word', String(parentProgress.status));
+  check(parentProgress.values === '1 / 4', 'the aggregate`s own counts', String(parentProgress.values));
+  check(parentProgress.percent === '25%' && Math.abs((parentProgress.width ?? 0) - 25) < 0.01, 'and its percentage', String(parentProgress.percent));
+  check(parentProgress.aria === '1 of 4 steps', 'readable as steps to assistive technology', String(parentProgress.aria));
+  check(
+    parentProgress.buckets === '1 success · 3 pending',
+    'with the buckets the server reported and nothing invented',
+    JSON.stringify(parentProgress.buckets)
+  );
   check(
     Array.isArray(box.buttons) && box.buttons.length === 5 && box.buttons.every((width) => width > 0),
     'and five compact actions on one row',
@@ -1600,7 +1695,7 @@ try {
   const sessionLabelSize =
     (await evaluate(
       `(() => {
-        const card = document.querySelector('#sessions-test-root .session-gallery > .session-card');
+        const card = document.querySelector('#sessions-test-root .session-single-gallery > .session-card');
         const label = card?.querySelector('.card-label');
         return label ? getComputedStyle(label).fontSize : '';
       })()`,
@@ -1803,7 +1898,7 @@ try {
     (await evaluate(
       `JSON.stringify({
         modal: Boolean(document.getElementById('modal-root').querySelector('.modal')),
-        cards: document.querySelectorAll('#sessions-test-root .session-gallery > .session-card').length
+        cards: document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card').length
       })`
     )) ?? '{}'
   );
@@ -1840,7 +1935,7 @@ try {
           calls,
           groupId,
           stillThere: Boolean(document.querySelector('#sessions-test-root .session-group')),
-          galleryCards: document.querySelectorAll('#sessions-test-root .session-gallery > .session-card').length
+          galleryCards: document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card').length
         });
       })()`,
       true
@@ -1984,7 +2079,7 @@ try {
         const afterManage = {
           layers: layers(),
           manageOpen: Boolean(manage()),
-          pageCards: document.querySelectorAll('#sessions-test-root .session-gallery > .session-card').length,
+          pageCards: document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card').length,
           groupCard: Boolean(document.querySelector('#sessions-test-root .session-group[data-group="${bulkGroup.id}"]'))
         };
 
@@ -2124,10 +2219,17 @@ try {
   check(openClicked.busy === false, 'and the card is not left busy', String(openClicked.busy));
   check(openClicked.label === 'Open', 'with the button back to its own label', String(openClicked.label));
 
+  // ...AND BACK TO THE SINGLE SESSIONS — the pagination section pages THAT list, on the same component.
+  await evaluate(`(() => { document.querySelector('#sessions-test-root .tabs button[data-tab="sessions"]').click(); return true; })()`);
+  await settle();
+
   // ------------------------------------------------------------------ [8] responsive pagination
   section(8, 'pagination follows the rendered grid, page by page, with no duplicate or missing card');
 
   await cdp('Emulation.setDeviceMetricsOverride', { width: 320, height: 900, deviceScaleFactor: 1, mobile: false });
+  // A RESIZE PAINTS ON THE NEXT FRAME (the gallery measures through a ResizeObserver), so the assertions below must
+  // not read the grid before that frame has run.
+  await settle();
 
   /**
    * ENOUGH CARDS TO OVERFLOW ONE COLUMN.
@@ -2163,7 +2265,7 @@ try {
     (await evaluate(
       `(async () => {
         const info = () => document.querySelector('#sessions-test-root .session-pager .pagination-info')?.textContent ?? '';
-        const ids = () => [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].map((c) => c.dataset.session);
+        const ids = () => [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].map((c) => c.dataset.session);
         const next = () => [...document.querySelectorAll('#sessions-test-root .session-pager button')].find((b) => b.textContent.trim() === 'Next');
         const pages = [ids()];
         for (let i = 0; i < 10; i += 1) {
@@ -2179,14 +2281,14 @@ try {
           pages: pages.length,
           total: flat.length,
           unique: new Set(flat).size,
-          width: Math.round(document.querySelector('#sessions-test-root .session-gallery').clientWidth),
+          width: Math.round(document.querySelector('#sessions-test-root .session-single-gallery').clientWidth),
           perPage: Math.max(...pages.map((page) => page.length)),
           hash: location.hash,
-          columns: getComputedStyle(document.querySelector('#sessions-test-root .session-gallery')).gridTemplateColumns,
+          columns: getComputedStyle(document.querySelector('#sessions-test-root .session-single-gallery')).gridTemplateColumns,
           pager: Boolean(document.querySelector('#sessions-test-root .session-pager .pagination')),
           modal: Boolean(document.getElementById('modal-root').querySelector('.modal')),
-          galleries: document.querySelectorAll('#sessions-test-root .session-gallery').length,
-          cardIds: [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].map((c) => c.dataset.session)
+          galleries: document.querySelectorAll('#sessions-test-root .session-single-gallery').length,
+          cardIds: [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].map((c) => c.dataset.session)
         });
       })()`,
       true
@@ -2214,9 +2316,9 @@ try {
   const widened = JSON.parse(
     (await evaluate(
       `JSON.stringify({
-        cards: document.querySelectorAll('#sessions-test-root .session-gallery > .session-card').length,
+        cards: document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card').length,
         info: document.querySelector('#sessions-test-root .session-pager .pagination-info')?.textContent ?? '',
-        columns: getComputedStyle(document.querySelector('#sessions-test-root .session-gallery')).gridTemplateColumns.split(' ').length
+        columns: getComputedStyle(document.querySelector('#sessions-test-root .session-single-gallery')).gridTemplateColumns.split(' ').length
       })`
     )) ?? '{}'
   );
@@ -2236,7 +2338,7 @@ try {
   const marked = JSON.parse(
     (await evaluate(
       `(() => {
-        const cards = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')];
+        const cards = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')];
         cards.forEach((card, index) => { card.__probe = 'card-' + index; });
         return JSON.stringify({
           count: cards.length,
@@ -2254,7 +2356,7 @@ try {
   const liveBefore = JSON.parse(
     (await evaluate(
       `(() => {
-        const other = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')]
+        const other = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')]
           .find((c) => c.dataset.session === ${JSON.stringify(otherId)});
         return JSON.stringify({ otherText: other?.querySelector('.card-shell-progress')?.textContent ?? '' });
       })()`
@@ -2283,7 +2385,7 @@ try {
     (await evaluate(
       `(async () => {
         const stream = window.__streams[window.__streams.length - 1];
-        const card = () => [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')]
+        const card = () => [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')]
           .find((c) => c.dataset.session === ${JSON.stringify(liveId)});
         const first = card();
         window.__liveCard = first;
@@ -2295,7 +2397,7 @@ try {
           status: after?.querySelector('.session-progress-status')?.textContent ?? '',
           values: after?.querySelector('.session-progress-values')?.textContent ?? '',
           words: [...(after?.querySelectorAll('.session-progress-step-status') ?? [])].map((n) => n.textContent),
-          other: [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')]
+          other: [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')]
             .find((c) => c.dataset.session === ${JSON.stringify(otherId)})?.querySelector('.card-shell-progress')?.textContent ?? ''
         });
       })()`,
@@ -2314,7 +2416,7 @@ try {
     (await evaluate(
       `(async () => {
         const stream = window.__streams[window.__streams.length - 1];
-        const card = () => [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')]
+        const card = () => [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')]
           .find((c) => c.dataset.session === ${JSON.stringify(liveId)});
         stream.emit('session.progress', ${JSON.stringify(progressFrame)});
         await new Promise((r) => setTimeout(r, 150));
@@ -2337,7 +2439,7 @@ try {
   const starting = JSON.parse(
     (await evaluate(
       `(() => {
-        const card = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')]
+        const card = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')]
           .find((c) => c.dataset.session === ${JSON.stringify(otherId)});
         const toggle = [...card.querySelectorAll('.session-actions button')].find((b) => b.textContent.trim() === 'Start' || b.textContent.trim() === 'Stop');
         const before = toggle.textContent.trim();
@@ -2366,7 +2468,7 @@ try {
   const settled = JSON.parse(
     (await evaluate(
       `JSON.stringify((() => {
-        const card = [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')]
+        const card = [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')]
           .find((c) => c.dataset.session === ${JSON.stringify(otherId)});
         const toggle = [...card.querySelectorAll('.session-actions button')].find((b) => /Start|Stop/.test(b.textContent));
         return {
@@ -2390,7 +2492,7 @@ try {
       `(async () => {
         const stream = window.__streams[window.__streams.length - 1];
         // Bring that card into view (it may be on another gallery page) and click its toggle.
-        const card = () => [...document.querySelectorAll('#sessions-test-root .session-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-BBBB2222');
+        const card = () => [...document.querySelectorAll('#sessions-test-root .session-single-gallery > .session-card')].find((c) => c.dataset.session === 'SESSION-BBBB2222');
         if (!card()) return JSON.stringify({ skipped: true });
         const toggle = [...card().querySelectorAll('.session-actions button')].find((b) => b.textContent.trim() === 'Start');
         if (!toggle) return JSON.stringify({ skipped: true });
@@ -2422,7 +2524,7 @@ try {
     (await evaluate(
       `(async () => {
         const stream = window.__streams[window.__streams.length - 1];
-        const grid = () => document.querySelector('#sessions-test-root .session-gallery');
+        const grid = () => document.querySelector('#sessions-test-root .session-single-gallery');
         const shown = () => [...grid().querySelectorAll('.session-card')].map((card) => card.dataset.session);
 
         // Remove every session the page is showing: the collection becomes empty.

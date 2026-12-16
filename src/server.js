@@ -27,6 +27,7 @@ import express from 'express';
 import { LocalError, errorBody } from './errors.js';
 import { mediaDir, publicDir } from './paths.js';
 import { createLogger } from './log.js';
+import { isMediaFile } from './media/audio.js';
 import { DEFAULT_INCLUDE_PROXY, DEFAULT_MODE } from './session/manager.js';
 
 /** The header a same-origin local call may carry. */
@@ -170,13 +171,13 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
    *
    * The Sessions page plays one of these when a payload asks for it through a progress event. The files
    * ship in `local/src/media` and are served under a FIXED set of names — no traversal, no caller-chosen
-   * path, and no duplicate copy under `public/`.
+   * path, and no duplicate copy under `public/`. The set itself is declared once, in `src/media/audio.js`,
+   * and `session/progress.js` keeps an event's `audio` only when it names one of the same sounds: the
+   * route and the validator can never disagree about what this client has.
    */
-  const MEDIA_FILES = new Set(['notification.mp3', 'notice.mp3', 'error.mp3', 'warning.mp3', 'success.mp3']);
-
   server.get('/media/:file', (req, res, next) => {
     const file = String(req.params.file ?? '');
-    if (!MEDIA_FILES.has(file)) {
+    if (!isMediaFile(file)) {
       return res.status(404).json({ ok: false, error: 'not_found', message: 'no such media file' });
     }
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -363,9 +364,11 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
           total: proxy.proxies.length,
           enabled: proxy.proxies.filter((entry) => entry.enabled === true).length
         },
-        // The AGENCY application's state, and how many profiles hold an authorization. Never a secret and
+        // The AGENCY application's state; how many profiles EXIST; and how many of them really hold a mailbox (a
+        // `profile_gmail` row). Creating a profile does not connect one, and a payload's AUTH needs the mailbox for
+        // the consent link — so `connected` is the number a surface shows.
         // never a specific address: `/api/status` is not a mailbox surface.
-        gmail: { configured: agency.configured === true, profiles: app.profiles.list().profiles.length }
+        gmail: { configured: agency.configured === true, profiles: app.profiles.list().profiles.length, connected: app.gmail.connectedProfiles().length }
       });
     } catch (error) {
       next(error);
@@ -841,7 +844,17 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
         profileId: typeof body.profileId === 'string' ? body.profileId : null,
         // The LOCAL profile (a `profiles` row) whose values this session reads — a different id from
         // the contract profile above. Omitted or null keeps the installation root.
-        localProfileId: typeof body.localProfileId === 'string' && body.localProfileId ? body.localProfileId : null
+        localProfileId: typeof body.localProfileId === 'string' && body.localProfileId ? body.localProfileId : null,
+        /**
+         * THE GROUP A SESSION JOINS, so a team can be built one member at a time.
+         *
+         * `from-profile` creates N children of ONE profile, and a profile is one account: N children then read the
+         * SAME account credentials, and a portal that keeps one live session per account logs them out of each other
+         * mid-run (measured: `401 Your session has expired` 17 s after a successful login). Joining an existing group
+         * is what lets each member carry its OWN profile — the `#create` path already refuses a group id that names
+         * nothing, so a session can never claim a parent that is not there.
+         */
+        groupId: typeof body.groupId === 'string' && body.groupId ? body.groupId : null
       });
       if (created.ok !== true) return res.status(409).json(created);
 
@@ -981,6 +994,27 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
         return res.status(result.error === 'unknown_group' ? 404 : 409).json(result);
       }
       return res.json({ ok: true, result, status: app.sessions.status() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * RESUMES ONE STEP THE MAIN SESSION'S TEAM IS WAITING ON A PERSON FOR.
+   *
+   * `Action required` is the one state automatic recovery must not touch: the step is holding its place in the
+   * workflow, and only the operator can say the human part is done. The request names the parent and the step, the
+   * manager resumes that SAME step (its history kept) and immediately runs one scheduling pass, and the answer is
+   * the team as it now is — so the card that showed the step can be re-read from it.
+   */
+  server.post('/api/session-groups/:id/steps/:step/resume', async (req, res, next) => {
+    try {
+      const result = await app.sessions.resumeStep(req.params.id, req.params.step);
+      if (result.ok !== true) {
+        const status = result.error === 'team_unknown' || result.error === 'unknown_step' ? 404 : 409;
+        return res.status(status).json(result);
+      }
+      return res.json({ ok: true, ...result, group: app.sessions.group(req.params.id) });
     } catch (error) {
       next(error);
     }

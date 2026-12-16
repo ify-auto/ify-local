@@ -278,11 +278,11 @@ try {
     evaluate(`(() => {
       const root = document.getElementById(${JSON.stringify(`sessions-test-${name}`)});
       if (!root) return null;
-      const emptyStates = [...root.querySelectorAll('.state')].filter((node) => node.className.indexOf('state-empty') !== -1);
+      const emptyStates = [...root.querySelectorAll('.session-single-gallery .state')].filter((node) => node.className.indexOf('state-empty') !== -1);
       return {
         empty: emptyStates.length,
         emptyVisible: emptyStates.some((node) => node.hidden !== true && node.getClientRects().length > 0),
-        says: root.textContent.indexOf('No sessions yet') !== -1,
+        says: root.querySelector('.session-single-gallery')?.textContent.indexOf('No sessions yet') !== -1,
         cards: root.querySelectorAll('.session-card').length,
         groups: root.querySelectorAll('.session-group').length,
         slots: root.querySelectorAll('.session-empty-slot').length,
@@ -329,7 +329,15 @@ try {
   const groupOnly = await probe('group');
   check(groupOnly.groups === 1, 'the parent card is on the page', String(groupOnly.groups));
   check(groupOnly.cards === 0, 'and no standalone card is', String(groupOnly.cards));
-  check(groupOnly.empty === 0 && groupOnly.says === false, 'so nothing claims the page is empty', JSON.stringify(groupOnly));
+  /**
+   * EACH TAB ANSWERS FOR ITSELF. A main session lives in the GR tab; the SN tab has no single session, so it says
+   * so — and that is not the page claiming to be empty, it is one list being empty while the other holds a card.
+   */
+  check(
+    groupOnly.empty === 1 && groupOnly.says === true,
+    'the single-session tab says it has none, while the main-session tab holds the card',
+    JSON.stringify(groupOnly)
+  );
 
   // -------------------------------------------------------------------- [4] both kinds at once
   section(4, 'a card AND a group hide it');
@@ -372,7 +380,12 @@ try {
   await sleep(400);
   const afterGroup = await probe('sse-group');
   check(afterGroup.groups === 1, 'the parent card arrived', String(afterGroup.groups));
-  check(afterGroup.empty === 0 && afterGroup.says === false, 'and the empty state went with it', JSON.stringify(afterGroup));
+  // ...and the SN tab keeps saying it has no SINGLE session — the two lists answer separately.
+  check(
+    afterGroup.empty === 1 && afterGroup.says === true,
+    'and the single-session tab still says it has none',
+    JSON.stringify(afterGroup)
+  );
 
   // ------------------------------------------------------------- [7] removing, one at a time
   section(7, 'a removal recalculates the answer — the LAST one brings the message back');

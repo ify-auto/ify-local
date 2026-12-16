@@ -1,22 +1,23 @@
 /**
- * THE ORGANIZER ACTION CLASS — `actions / organizer / report` and `actions / organizer / decision`.
+ * THE ORGANIZER ACTION CLASS — `actions / organizer / report | decision | plan | team`.
  *
- * THE MAIN SESSION IS THE ROUTER. A sub-session's events never reach another sub-session directly: a child
- * reports to the local server, the server resolves the child's OWNING MAIN SESSION from its own records, and
- * only a member of that main session may have anything delivered to another of its children. This class is
- * the PROTOCOL half of that — it validates the event and hands it to the session manager, which owns the
- * parent/child registry (`group`, `childrenOf`). Nothing here keeps a registry, a queue or a transport of
- * its own.
+ * THE MAIN SESSION IS THE ROUTER, AND (with a plan) THE COORDINATOR. A sub-session's events never reach
+ * another sub-session directly: a child reports to the local server, the server resolves the child's OWNING
+ * MAIN SESSION from its own records, and only a member of that main session may have anything delivered to
+ * another of its children. This class is the PROTOCOL half of that — it validates the request and hands it
+ * to the session manager, which owns the parent/child registry (`group`, `childrenOf`) and the team's
+ * coordination records. Nothing here keeps a registry, a queue or a transport of its own.
  *
  * WHAT IT OWNS, and all it owns: the five standard fields of an Organizer event (see
- * `docs/organizer-contract.md`), the two action names, and the rule that `from` is a CLAIM which must match
+ * `docs/organizer-contract.md`), the four action names, and the rule that `from` is a CLAIM which must match
  * the trusted bridge identity of the document that sent it. The status/target vocabulary is here too, so one
- * list serves both actions.
+ * list serves every action that carries an event.
  *
  * WHAT IT NEVER DOES: it does not decide which session may be addressed (the manager resolves that), it does
- * not deliver anything itself (the manager calls the session), and it does not read a payload's answer — a
- * child never receives another child's data.
+ * not schedule or assign anything (the manager's team state does), it does not deliver anything itself, and
+ * it does not read a payload's answer — a child never receives another child's data.
  */
+
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -28,7 +29,7 @@ const text = (value) => (typeof value === 'string' && value.trim() ? value.trim(
 export const ORGANIZER_LAN = 'organizer';
 
 /** The methods this class serves. The ActionsHandler reads this, never a prototype walk. */
-const ACTIONS = Object.freeze(['report', 'decision']);
+const ACTIONS = Object.freeze(['report', 'decision', 'plan', 'team']);
 
 /**
  * THE FIVE STATUSES, one list for `status` and `target` — because they are the same vocabulary asked as two
@@ -39,6 +40,18 @@ export const ORGANIZER_STATUSES = Object.freeze(['running', 'success', 'fail', '
 
 /** The five standard fields, and the whole of them: anything else is refused by name. */
 export const ORGANIZER_FIELDS = Object.freeze(['id', 'from', 'step', 'status', 'target']);
+
+/**
+ * THE ONE OPTIONAL FIELD — what a `fail` asks for (`auto` | `user`).
+ *
+ * It is beside the five, not among them: an event without it means `auto` (another attempt or another session can
+ * resolve it), which is the behaviour every payload had before the field existed. Only a payload that KNOWS a person
+ * is required says so, and the server then stops retrying that step and marks it for the operator.
+ *
+ * `user`  a person must act: a CAPTCHA, an OTP to type, a verification mail, an account or permission challenge.
+ * `auto`  the payload is telling the server explicitly that a retry or another member may resolve it.
+ */
+export const ORGANIZER_NEEDS = Object.freeze(['auto', 'user']);
 
 /** An id or a step name is a key, not prose. */
 const ID_LIMIT = 64;
@@ -64,11 +77,13 @@ export function standardEvent(value) {
     return refusal('invalid_event_data', `an organizer event is { ${ORGANIZER_FIELDS.join(', ')} }`);
   }
 
-  const extra = Object.keys(value).filter((key) => ORGANIZER_FIELDS.includes(key) !== true);
+  const extra = Object.keys(value).filter(
+    (key) => ORGANIZER_FIELDS.includes(key) !== true && key !== 'needs'
+  );
   if (extra.length > 0) {
     return refusal(
       'unknown_event_field',
-      `an organizer event carries exactly ${ORGANIZER_FIELDS.join(', ')}; "${extra[0]}" is not one of them`
+      `an organizer event carries exactly ${ORGANIZER_FIELDS.join(', ')} (and optionally needs); "${extra[0]}" is not one of them`
     );
   }
 
@@ -105,7 +120,19 @@ export function standardEvent(value) {
     return refusal('invalid_target', `a target is one of ${ORGANIZER_STATUSES.join(', ')}`);
   }
 
-  return { ok: true, event: { id, from, step, status, target } };
+  /**
+   * `needs` IS OPTIONAL AND ONLY MEANINGFUL ON A `fail`: an unknown word is refused by name rather than coerced,
+   * because "the payload asked for a person" and "the payload said nothing" must never be confused.
+   */
+  const needs = value.needs === undefined ? null : statusOf(value.needs);
+  if (value.needs !== undefined && ORGANIZER_NEEDS.includes(needs) !== true) {
+    return refusal('invalid_needs', `needs is one of ${ORGANIZER_NEEDS.join(', ')}`);
+  }
+  if (needs !== null && status !== 'fail') {
+    return refusal('needs_only_on_fail', 'needs describes a failure; it accompanies a `fail` report');
+  }
+
+  return { ok: true, event: { id, from, step, status, target, ...(needs ? { needs } : {}) } };
 }
 
 export class OrganizerHandler {
@@ -117,7 +144,8 @@ export class OrganizerHandler {
    * @param {object} options.sessions - the session manager (`organizerReport`, `organizerDecision`)
    */
   constructor({ sessions } = {}) {
-    if (!sessions || typeof sessions.organizerReport !== 'function' || typeof sessions.organizerDecision !== 'function') {
+    const needed = ['organizerReport', 'organizerDecision', 'organizerPlan', 'organizerTeam'];
+    if (!sessions || needed.some((method) => typeof sessions[method] !== 'function')) {
       throw new Error('the organizer action handler needs the session manager');
     }
     this.sessions = sessions;
@@ -208,6 +236,70 @@ export class OrganizerHandler {
       requestedBy: text(context.requestedBy) ?? 'payload'
     });
     return isPlainObject(result) ? result : refusal('request_failed', 'the organizer decision produced no answer');
+  }
+
+  /**
+   * THE TEAM'S SHARED WORKFLOW, DECLARED BY THE PAYLOAD.
+   *
+   * THIS IS THE ONE PLACE THE SERVER LEARNS WHAT THE WORK IS. It has no steps of its own and no idea what a
+   * site needs, so the main session's coordinator states the workflow once: the steps, their dependencies,
+   * their exclusivity, the member targets, the one authentication step, and the final objective. The manager
+   * validates it (`session/team.js`), keeps it, and schedules from it — one plan per main session.
+   *
+   * The request is strictly `{ plan }`: the plan is the action's own argument, exactly as the five fields are
+   * a report's, and any other key is refused by name so a payload cannot smuggle a second meaning in.
+   *
+   * @param {object} data - `{ plan }`
+   * @param {object} context - `{ sessionId, executionId? }` — the trusted bridge context
+   * @returns {Promise<object>} the main session's plan record and team view, or a named refusal
+   */
+  async plan(data = {}, context = {}) {
+    const sessionId = text(context.sessionId);
+    if (!sessionId) return refusal('unauthorized', 'an organizer plan must come from a session document');
+
+    if (!isPlainObject(data)) return refusal('invalid_event_data', 'an organizer plan is { plan }');
+    const extra = Object.keys(data).filter((key) => key !== 'plan');
+    if (extra.length > 0) {
+      return refusal('unknown_event_field', `an organizer plan carries plan; "${extra[0]}" is not one of them`);
+    }
+    // THE PLAN'S OWN SHAPE IS THE MANAGER'S TO JUDGE (`session/team.js`), so a value that is not an object is
+    // refused there as `invalid_plan` — one vocabulary for one validation, never two.
+    if (data.plan === undefined) {
+      return refusal('plan_required', 'an organizer plan needs the workflow it declares, in `plan`');
+    }
+
+    const result = await this.sessions.organizerPlan(sessionId, {
+      plan: data.plan,
+      executionId: text(context.executionId)
+    });
+    return isPlainObject(result) ? result : refusal('request_failed', 'the organizer plan produced no answer');
+  }
+
+  /**
+   * THE TEAM, AS THE CALLING MEMBER MAY READ IT.
+   *
+   * A member asks what its team is doing — the objective, the shared steps, the assignments, the other
+   * members, and its own assignment and authentication. It is a READ: nothing here decides anything, and the
+   * answer is scoped to the caller's own main session by the manager, never by the caller.
+   *
+   * The request carries nothing: it is `{}`, and an undocumented key is refused by name.
+   *
+   * @param {object} data - `{}`
+   * @param {object} context - `{ sessionId, executionId? }` — the trusted bridge context
+   * @returns {Promise<object>} the team view, or a named refusal
+   */
+  async team(data = {}, context = {}) {
+    const sessionId = text(context.sessionId);
+    if (!sessionId) return refusal('unauthorized', 'an organizer team read must come from a session document');
+
+    if (!isPlainObject(data)) return refusal('invalid_event_data', 'an organizer team read carries nothing');
+    const extra = Object.keys(data);
+    if (extra.length > 0) {
+      return refusal('unknown_event_field', `an organizer team read carries nothing; "${extra[0]}" is not one of them`);
+    }
+
+    const result = await this.sessions.organizerTeam(sessionId, { executionId: text(context.executionId) });
+    return isPlainObject(result) ? result : refusal('request_failed', 'the organizer team read produced no answer');
   }
 }
 

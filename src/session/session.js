@@ -154,6 +154,13 @@ export class AutomationSession {
    * it is never made for a partial, stopped or failed run.
    */
   #onCompleted = null;
+  /**
+   * Told after EVERY progress report, so the parent's aggregate can be recomputed.
+   *
+   * It is a NOTICE, never a decision: the session says what the payload reported and the registry decides what
+   * that means for the group's own progress. Guarded, so a listener that throws can never break the update.
+   */
+  #onProgress = null;
   /** True once THIS run has reported a complete success (the next start clears it). */
   #completionReported = false;
 
@@ -239,6 +246,12 @@ export class AutomationSession {
     proxyRetries = PROXY_START_RETRIES,
     /** Called ONCE per run when the whole workflow finished successfully (`{sessionId, localProfileId}`). */
     onCompleted = null,
+    /**
+     * Called after EVERY progress report (`{sessionId, groupId, progress}`), so the registry can refresh the
+     * main session's own aggregate. The session never touches its group: it says what happened, and the
+     * manager decides what that means for the parent's progress.
+     */
+    onProgress = null,
     payloadId = null,
     createdAt = null,
     startedAt = null,
@@ -275,6 +288,7 @@ export class AutomationSession {
     this.#groupId = typeof groupId === 'string' && groupId ? groupId : null;
     this.#proxyRetries = Number.isFinite(proxyRetries) ? Math.max(0, Math.trunc(proxyRetries)) : PROXY_START_RETRIES;
     this.#onCompleted = typeof onCompleted === 'function' ? onCompleted : null;
+    this.#onProgress = typeof onProgress === 'function' ? onProgress : null;
     this.#defaultTarget = defaultTarget;
     this.#observer = observer;
     this.#now = now;
@@ -1292,7 +1306,19 @@ export class AutomationSession {
   /** The non-secret snapshot a surface shows. Never a proxy password, never a credential. */
   status() {
     const runs = typeof this.#controls.status === 'function' ? this.#controls.status() : { counts: {} };
-    const proxy = this.#proxyId ? this.#proxy.describe?.(this.#proxyId) ?? null : null;
+    /**
+     * WHICH PROXY THE CARD SHOWS: THE ONE IN FORCE.
+     *
+     * `proxy` describes the APPLIED egress (`#appliedProxyId`) whenever there is one, and falls back to the
+     * selection only for a session that has not started yet (where the selection is what the next start will
+     * dial). A rotation that has not reached the relay — a live move that failed, or a scheduled relaunch that
+     * has not happened — therefore never makes the card claim an address the browser is not using: the card
+     * keeps showing the egress that is really carrying the traffic, and `selectedProxy` is the one waiting to
+     * be applied (the card's "restart to apply" note says exactly that).
+     */
+    const inForceId = this.#appliedProxyId ?? this.#proxyId;
+    const proxy = inForceId ? this.#proxy.describe?.(inForceId) ?? null : null;
+    const selectedProxy = this.#proxyId ? this.#proxy.describe?.(this.#proxyId) ?? null : null;
     let variables = 0;
     try {
       variables = (this.#data?.sessionValues(this.id)?.values ?? []).length;
@@ -1323,8 +1349,23 @@ export class AutomationSession {
        * whether it is headed. Never a path, never a credential, never a cookie.
        */
       browser: this.browserInfo,
-      // WHICH proxy this session runs through, as a person reads it. `null` when none is selected.
+      // WHICH proxy this session runs through, as a person reads it — the egress IN FORCE. `null` when none.
       proxy: proxy ? { id: proxy.id, label: proxy.label ?? '', scheme: proxy.scheme, host: proxy.host, port: proxy.port } : null,
+      /**
+       * THE PROXY THIS SESSION WOULD USE NEXT, when it differs from the one in force (a selection recorded
+       * while the browser still runs on the old egress, or a rotation waiting for its relaunch). `null` when
+       * the two agree. A surface shows `proxy` and, for a pending change, this one beside it.
+       */
+      selectedProxy:
+        selectedProxy && selectedProxy.id !== (proxy?.id ?? null)
+          ? {
+              id: selectedProxy.id,
+              label: selectedProxy.label ?? '',
+              scheme: selectedProxy.scheme,
+              host: selectedProxy.host,
+              port: selectedProxy.port
+            }
+          : null,
       proxyId: this.#proxyId,
       appliedProxyId: this.#appliedProxyId,
       /**
@@ -1405,8 +1446,32 @@ export class AutomationSession {
     // page patches the progress row in place instead of rebuilding the card.
     this.#persist();
     this.#emitProgress();
+    this.#noteProgress();
     this.#noteCompletion();
     return { ok: true, sessionId: this.id, progress: { ...this.#progress } };
+  }
+
+  /**
+   * TELLS THE REGISTRY that this session's progress moved, so a main session's aggregate is refreshed.
+   *
+   * Only a session that BELONGS to a parent has anything to say about a group; a standalone session reports
+   * nothing here (its own card is the whole story). The listener is guarded: the group's display must never be
+   * able to break the report that arrived from the payload.
+   */
+  #noteProgress() {
+    if (this.#onProgress === null) return false;
+    if (!this.#groupId) return false;
+    try {
+      this.#onProgress({ sessionId: this.id, groupId: this.#groupId, progress: this.#progress });
+      return true;
+    } catch (error) {
+      this.#log.problem('session', {
+        step: 'progress-callback',
+        sessionId: this.id,
+        message: String(error?.message ?? error).slice(0, 160)
+      });
+      return false;
+    }
   }
 
   /**

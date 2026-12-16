@@ -4,8 +4,9 @@
  * WHAT THIS PINS, and why each part is where it is.
  *
  *   1. THE HANDLER CONTRACT (no database, no browser). The class is an action class like `proxy` and `ui`: it
- *      is registered under `lan: "organizer"`, it states its two methods in `static actions`, and an unknown
- *      `lan` or `action` is refused BY NAME. The five standard fields are validated one by one, and
+ *      is registered under `lan: "organizer"`, it states its four methods in `static actions` (`report`,
+ *      `decision`, `plan`, `team` — the last two are the team protocol, pinned in `organizer-team.test.js`), and
+ *      an unknown `lan` or `action` is refused BY NAME. The five standard fields are validated one by one, and
  *      `data.from` must agree with the trusted bridge identity.
  *
  *   2. THE REAL ROUTING (a real application: SQLite, the session manager, the group rows). A child reports
@@ -163,15 +164,15 @@ const described = (value) => JSON.stringify(value).slice(0, 180);
 
 try {
   // ------------------------------------------------------------------ [1] registration
-  section(1, 'the class is registered under `lan: "organizer"`, with two methods and no discovery');
+  section(1, 'the class is registered under `lan: "organizer"`, with four methods and no discovery');
 
   const handler = new ActionsHandler({ sessions: app.sessions });
   check(handler.lans().includes('organizer'), 'the ActionsHandler serves an `organizer` class', handler.lans().join(','));
   check(handler.lans().includes('proxy') && handler.lans().includes('ui'), 'beside the two it already served');
 
   const organizer = new OrganizerHandler({ sessions: app.sessions });
-  equal(organizer.actions.join(','), 'report,decision', 'the class states the two methods it serves');
-  equal(OrganizerHandler.actions.join(','), 'report,decision', 'and says so on the class itself (`static actions`)');
+  equal(organizer.actions.join(','), 'report,decision,plan,team', 'the class states the four methods it serves');
+  equal(OrganizerHandler.actions.join(','), 'report,decision,plan,team', 'and says so on the class itself (`static actions`)');
   equal(ORGANIZER_FIELDS.join(','), 'id,from,step,status,target', 'the five standard fields, in the documented order');
   equal(
     ORGANIZER_STATUSES.join(','),

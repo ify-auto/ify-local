@@ -284,7 +284,14 @@ export class EventDispatcher {
 
     try {
       const result = await this.#forward(event, context);
-      return isPlainObject(result) ? result : refusal('not_delivered', 'the main server produced no answer');
+      const answer = isPlainObject(result) ? result : refusal('not_delivered', 'the main server produced no answer');
+      /**
+       * THE MODE TRAVELS WITH THE ANSWER, and only a forwarded answer carries it. The payload facade uses it to
+       * decide whether to hand back the whole answer or the main server's own `event` (§5.1 of the Organizer
+       * contract) — without it, an answer that happens to contain an `event` (every Organizer answer does) was
+       * unwrapped and the coordination metadata was lost.
+       */
+      return answer.ok === true ? { ...answer, delivery: DELIVERY.SERVER } : answer;
     } catch (error) {
       this.#log?.warn?.('events', { step: 'forward-failed', type, message: error?.message ?? String(error) });
       return refusal('not_delivered', 'the event could not be sent to the main server');

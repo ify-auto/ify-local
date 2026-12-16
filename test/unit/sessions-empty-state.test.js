@@ -52,56 +52,58 @@ function bodyOf(source, name) {
   return source.slice(open);
 }
 
-// ------------------------------------------------------------------ [1] the rule, in one place
-section(1, 'ONE rule decides the empty state, and it counts BOTH kinds of card');
+// ------------------------------------------------------ [1] one rule, per tab
+section(1, 'ONE rule decides each list: `groupId` says which tab a session belongs to');
 
-const content = bodyOf(pages, 'pageHasContent');
 const standalone = bodyOf(pages, 'standaloneSessions');
-
-check(content.length > 0, 'the page states the rule as a function of its own');
-check(/standaloneSessions\(\)/.test(content), 'it counts the STANDALONE sessions', content.replace(/\s+/g, ' ').trim());
+check(standalone.length > 0, 'the page states the classification as a function of its own');
 check(
-  /sessionState\.groups\(\)/.test(content),
-  'and the PARENT containers — the half that was missing',
-  content.replace(/\s+/g, ' ').trim()
+  /!session\.groupId/.test(standalone),
+  'a SINGLE session is one the server says belongs to no main session',
+  standalone.replace(/\s+/g, ' ').trim()
 );
-check(standalone.length > 0 && /!session\.groupId/.test(standalone), 'the gallery collection is the standalone ones');
+check(
+  !bodyOf(pages, 'pageHasContent').length,
+  'and there is no second, page-wide rule left to disagree with it'
+);
 
-// ------------------------------------------------- [2] the gallery asks the rule, every paint
-section(2, 'the gallery’s empty slot asks the rule instead of assuming');
+// ------------------------------------------------- [2] each tab has its own empty state
+section(2, 'each gallery explains ITS OWN empty list — never the other tab’s');
 
-const emptyAt = pages.indexOf('empty: ()');
-const emptySlot = emptyAt < 0 ? '' : pages.slice(emptyAt, emptyAt + 900);
-check(emptySlot.length > 0, 'the gallery is given an `empty` callback');
-check(/pageHasContent\(\)/.test(emptySlot), 'that callback asks `pageHasContent()`', emptySlot.slice(0, 120));
-check(/hidden:\s*'hidden'/.test(emptySlot), 'and renders a HIDDEN placeholder when the page has content', emptySlot.slice(0, 160));
-check(/'No sessions yet'/.test(emptySlot), 'the empty state itself keeps its own words');
-check(/actionButton\('New session'/.test(emptySlot), 'and the way out of it is still the New session action');
+const empties = [...pages.matchAll(/empty: \(\) =>/g)];
+check(empties.length === 2, 'both galleries are given an `empty` callback', String(empties.length));
+check(/'No sessions yet'/.test(pages), 'the single sessions keep their own words');
+check(/'No main sessions yet'/.test(pages), 'and the main sessions say what they are, in their own tab');
+check(
+  (pages.match(/actionButton\('New session'/g) ?? []).length >= 2,
+  'with the way out of an empty list still being the New session action'
+);
+check(!/hidden:\s*'hidden'/.test(pages), 'and no hidden placeholder is needed: a tab holds one dataset');
 
-// --------------------------------------------------- [3] the lifecycle points that re-ask it
-section(3, 'every content change re-asks it — after the parents are painted');
+// --------------------------------------------------- [3] the lifecycle points that repaint
+section(3, 'every content change repaints the tab it belongs to');
 
 const paintBody = bodyOf(pages, 'paint');
 check(paintBody.length > 0, 'the page has its one `paint()`');
-check(/paintGroups\(\)/.test(paintBody), 'which paints the parents first', paintBody.replace(/\s+/g, ' ').trim());
-check(
-  /repaintGallery\(\)/.test(paintBody) && paintBody.indexOf('paintGroups()') < paintBody.indexOf('repaintGallery()'),
-  'and the gallery LAST, so the slot sees them',
-  paintBody.replace(/\s+/g, ' ').trim()
-);
+check(/paintGroups\(\)/.test(paintBody), 'which repaints the main sessions', paintBody.replace(/\s+/g, ' ').trim());
+check(/repaintGallery\(\)/.test(paintBody), 'and the single sessions');
 
 const repaintBody = bodyOf(pages, 'repaintGallery');
-check(repaintBody.length > 0, '`repaintGallery()` is the one place that re-renders the slot');
+check(repaintBody.length > 0, '`repaintGallery()` is the one place that re-renders the single-session slice');
 check(/sessionsGallery\.render\(/.test(repaintBody), 'through the shared gallery’s own render');
 check(!/replaceChildren/.test(repaintBody), 'never by rebuilding the region');
 
 const groupsBranch = /change === 'groups'[\s\S]{0,400}?return;/.exec(pages)?.[0] ?? '';
-check(groupsBranch.length > 0, 'the parent-container frame has its own branch');
-check(/repaintGallery\(\)/.test(groupsBranch), 'and re-asks the rule', groupsBranch.replace(/\s+/g, ' ').trim());
+check(groupsBranch.length > 0, 'the main-session frame has its own branch');
+check(/paintGroups\(\)/.test(groupsBranch), 'and touches ONLY its own gallery', groupsBranch.replace(/\s+/g, ' ').trim());
+check(
+  !/repaintGallery\(\)/.test(groupsBranch),
+  'so a main-session frame never repaints (or re-pages) the single sessions'
+);
 
 check(
-  /created\?\.groupId[\s\S]{0,300}?repaintGallery\(\)/.test(pages),
-  'a session created INTO a group re-asks it too'
+  /created\?\.groupId[\s\S]{0,300}?paintGroups\(\)/.test(pages),
+  'a session created INTO a main session repaints that gallery'
 );
 check(
   /if \(change === 'reset' \|\| change === 'init' \|\| change === 'removed'\)/.test(pages),
@@ -109,7 +111,7 @@ check(
 );
 
 // ---------------------------------------------------------------- [4] the shared gallery
-section(4, 'the shared gallery keeps doing what it did');
+section(4, 'the shared gallery keeps doing what it did — for BOTH lists');
 
 check(/function paintEmpty\(slice\)/.test(gallery), 'the gallery still paints its empty state');
 check(
@@ -121,8 +123,12 @@ check(!/sessionState/.test(gallery), 'the gallery still knows nothing about sess
 check(/sessionsGallery\.render\(/.test(pages), 'the page still renders through it');
 check(/rowsPerPage: CARD\.rows/.test(pages) && /label: 'sessions'/.test(pages), 'with its pagination untouched');
 check(
-  /sessionGroupCard\(/.test(pages) && /sessionsPanel\.append\(noticeHost, groupsHost/.test(pages),
-  'and the parents keep their own region above the gallery'
+  /sessionGroupCard\(/.test(pages) && /groupsPanel\.append\(groupsGallery\.element\)/.test(pages),
+  'and the main sessions are paged by the SAME component, in their own panel'
+);
+check(
+  /signature: \(group\) => group\.id/.test(pages),
+  'whose cards are kept and updated in place, so a group’s numbers move without a rebuild'
 );
 
 // ------------------------------------------------------------- [5] nothing else was added

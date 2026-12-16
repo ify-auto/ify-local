@@ -32,6 +32,14 @@ export const USES = Object.freeze([
   'event.send',
   'proxy.set',
   'proxy.clear',
+  /**
+   * THE EGRESS, READ — which proxy this document is leaving by, right now.
+   *
+   * A payload needs it for one thing a document cannot infer: an appointment created through one proxy belongs to that
+   * proxy, and a later rotation must not silently re-create it somewhere else. Reading is safe (an id, never a
+   * credential); `proxy.set`/`proxy.clear` stay refused, because an egress belongs to the session and not to a document.
+   */
+  'proxy.status',
   'navigation.report',
   'cdp.command',
   'cdp.subscribe',
@@ -205,6 +213,9 @@ const refused = (code, message) => ({ ok: false, code, message });
             'not_supported',
             'a proxy belongs to the session: select it on the session and restart it to change the egress'
           );
+        case 'proxy.status':
+          /** A READ: the proxy this document leaves by, so a payload can remember what created an appointment. */
+          return await ops.proxyStatus();
         case 'navigation.report':
           return await navigationReport(payload, context);
         case 'cdp.command':

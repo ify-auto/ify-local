@@ -438,7 +438,21 @@ function bootstrap(config) {
         pageId: state.pageId,
         url: typeof location !== 'undefined' ? location.href : null
       }).then(function (answer) {
-        return answer && answer.event !== undefined ? answer.event : answer;
+        /**
+         * THE ANSWER IS THE ACTION'S OWN, AND ONLY A FORWARDED EVENT IS UNWRAPPED.
+         *
+         * A `server`/`both` event is answered by the main server, whose answer carries its own `event` — that is
+         * the value a payload has always received, so it is still what it receives.
+         *
+         * A `local` answer is the handler's own object and is returned WHOLE. It used to be unwrapped whenever it
+         * happened to have an `event` key, which silently reduced an Organizer answer (`{ ok, mainSessionId,
+         * position, step, event, children, team }`) to the five-field event — losing exactly the coordination
+         * metadata a payload needs, and making `event` mean two different things. The delivery mode decides, never
+         * the shape of the answer (see `docs/organizer-contract.md` §5.1).
+         */
+        const forwarded = answer && (answer.delivery === 'server' || answer.delivery === 'both');
+        if (forwarded) return answer.event === undefined ? answer : answer.event;
+        return answer;
       });
     }
   });
@@ -621,6 +635,10 @@ function bootstrap(config) {
    *
    * `set()` and `clear()` remain only so an older payload gets a refusal it can read: the local server
    * answers both with `not_supported`, because an egress belongs to the session, never to a document.
+   *
+   * `current()` is the one thing a document MAY read: the proxy the session is leaving by right now. A payload needs
+   * it to remember which proxy created the appointment it holds, so a later rotation can keep that appointment instead
+   * of deleting and re-creating it. It answers an id and a shape, never a credential.
    */
   const proxyHandle = Object.freeze({
     set: function (proxy) {
@@ -628,6 +646,9 @@ function bootstrap(config) {
     },
     clear: function () {
       return call('proxy.clear', {}, Math.max(timeoutMs, 45000));
+    },
+    current: function () {
+      return call('proxy.status', {}, Math.max(timeoutMs, 15000));
     }
   });
 

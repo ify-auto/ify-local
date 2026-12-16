@@ -9,14 +9,19 @@
  *   Sessions · Running · Idle · Stopped · Failed · Profile · Proxy   (seven facts)
  *   Start/Stop · Delete · Manage · Open                            (one toggle + three actions)
  *
- * THE DESIGN IS THE SESSION CARD'S, MINUS THE PROGRESS. It is built with the same `cardShell`: the same header,
- * the same BADGE STRIP (a parent carries one state badge, derived from its children), the same label-over-value
- * field list, the same footer of shared buttons — and NO progress region, because a parent runs nothing and has
- * nothing to report. That is what makes a parent read as a sibling of the sessions under it instead of a
+ * THE DESIGN IS THE SESSION CARD'S. It is built with the same `cardShell`: the same header, the same BADGE
+ * STRIP (a parent carries one state badge, derived from its children), the same label-over-value field list,
+ * the same footer of shared buttons — and, since the group now has work of its own to report, the same
+ * progress region: the SERVER's aggregate of every child's steps (`groupStatus().progress`), drawn by
+ * `groupProgressRegion`. That is what makes a parent read as a sibling of the sessions under it instead of a
  * differently-shaped panel above them.
  *
- * There is no progress bar, no child list and NO PROXY ROTATION here: a rotation belongs to the payload of an
- * individual child (`actions / proxy / rotation`), and everything about a child — its card, its steps, its own
+ * The region is the SERVER's number, never a sum computed here: a child's step counts appear once, a step
+ * that was already successful and was met again is `done` (not a second unit), and there is no percentage
+ * until there is a denominator.
+ *
+ * There is no child list and NO PROXY ROTATION here: a rotation belongs to the payload of an individual
+ * child (`actions / proxy / rotation`), and everything about a child — its card, its steps, its own
  * actions — lives in the full-screen **Manage** view.
  *
  * WHY THE COUNTS ARE DERIVED HERE. They are computed from the child snapshots the page already holds
@@ -26,8 +31,9 @@
  */
 
 import { badge, el, setBusy } from '../core/ui.js';
-import { cardFields, cardShell } from './card-shell.js';
+import { cardFields, cardShell, setCardProgress } from './card-shell.js';
 import { actionButton } from './form.js';
+import { groupProgressRegion, teamStepsRegion } from './progress.js';
 
 /** The summary states a parent may report, with the word and the tone of each. */
 export const GROUP_STATES = Object.freeze({
@@ -123,7 +129,9 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     stopped: textNode('session-group-value'),
     failed: textNode('session-group-value'),
     profile: textNode('session-group-value'),
-    proxy: textNode('session-group-value')
+    proxy: textNode('session-group-value'),
+    /** The proxy that holds the appointment(s) the children reported — see `render()`. */
+    appointmentProxy: textNode('session-group-value')
   };
 
   // SEVEN FACTS, IN TWO COLUMNS. Each pair stays a label-over-value stack (the shared card contract), and the
@@ -136,7 +144,8 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
       ['Stopped', valueNodes.stopped],
       ['Failed', valueNodes.failed],
       ['Profile', valueNodes.profile],
-      ['Proxy', valueNodes.proxy]
+      ['Proxy', valueNodes.proxy],
+      ['Appointment proxy', valueNodes.appointmentProxy]
     ],
     { columns: 2 }
   );
@@ -205,14 +214,22 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     class: 'session-group',
     attrs: { 'data-group': view.group?.id ?? '', role: 'listitem' },
     header: { start: nameNode },
-    // THE BADGE STRIP IS THE SESSION CARD'S: one badge, the parent's derived state. There is NO progress
-    // region at all — a parent runs nothing, so it has nothing to report.
+    // THE BADGE STRIP IS THE SESSION CARD'S: one badge, the parent's derived state.
     badges: [stateNode],
     body: fieldsNode,
+    /**
+     * THE GROUP'S OWN PROGRESS — the server's aggregate of every child's steps, in the same region a session
+     * card uses. It is a NODE here (not a value): `render()` replaces it whenever the aggregate moved, and
+     * `cardShell` puts it where the session card puts its own, so the two cards line up.
+     */
+    progress: groupProgressRegion(view.group?.progress ?? null),
     // THE FOUR ACTIONS, right-aligned. Read left to right they are Delete · Manage · Open · Start/Stop; the array is
     // in DOM order, which is what a surface (and a test) can rely on.
     footer: { class: 'session-actions session-group-actions', end: [remove, manage, open, toggle] }
   });
+
+  /** The fingerprint of the LAST aggregate this card drew, so an unchanged one is never re-rendered. */
+  let progressStamp = null;
 
   /** The counts, the classes the card owns, and the proxy line — patched, never rebuilt. */
   function render() {
@@ -238,6 +255,31 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
     }
     valueNodes.failed.title = summary.completed > 0 ? `${summary.completed} completed` : '';
 
+    /**
+     * THE PROXY THAT HOLDS THE ACTIVE APPOINTMENT — the SERVER's aggregate, with the children as a fallback.
+     *
+     * An appointment belongs to the egress that created it, and the payload keeps that appointment across rotations
+     * and says which proxy holds it. The authoritative value is the main session's own `progress.appointmentProxy`
+     * (`groupStatus().progress`, computed by the server from every child record it holds — including the stored rows
+     * of children this page never received a snapshot for), so a group whose appointment predates the page, or whose
+     * child is no longer loaded, still answers. The children's own reports are the fallback for the moment between a
+     * child's report and the next aggregate.
+     *
+     * `not reported` is therefore printed only when NOTHING knows: no aggregate value, and no child that reported one.
+     */
+    const holders = [
+      ...new Set(
+        [
+          view.group?.progress?.appointmentProxy,
+          ...view.children.map((child) => child?.progress?.appointmentProxy)
+        ].filter((one) => typeof one === 'string' && one)
+      )
+    ];
+    valueNodes.appointmentProxy.textContent = holders.length === 0 ? 'not reported' : holders.join(' · ');
+    valueNodes.appointmentProxy.title = holders.length === 0
+      ? 'no payload has reported the proxy that created an appointment'
+      : `the appointment${holders.length > 1 ? 's' : ''} this group holds ${holders.length > 1 ? 'were' : 'was'} created through ${holders.join(', ')}`;
+
     for (const name of Object.keys(GROUP_STATES)) card.classList.toggle(`is-${name}`, name === summary.state);
     card.classList.toggle('has-winner', Boolean(view.group?.winner));
 
@@ -262,6 +304,54 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
 
     // The one toggle follows its children: "Stop" while anything is up or coming up, "Start" otherwise.
     retuneToggle();
+
+    /**
+     * THE GROUP'S PROGRESS — replaced only when the SERVER's aggregate actually moved.
+     *
+     * `setCardProgress` swaps the region's content, so calling it for an identical aggregate would throw away
+     * the bar's node (and with it the CSS width transition). The fingerprint is the aggregate's own numbers —
+     * `status`, `current/total` and the bucket counts — plus the TEAM's own state words: a step that moved from
+     * `Retrying` to `Runner` is a change a card must show, and it is not in the children's counts.
+     */
+    const aggregate = view.group?.progress ?? null;
+    const team = view.group?.team ?? null;
+    const stamp =
+      aggregate && typeof aggregate === 'object'
+        ? `${aggregate.status}|${aggregate.current}/${aggregate.total}|${JSON.stringify(aggregate.steps)}|` +
+          `${aggregate.appointmentProxy ?? ''}|${teamStamp(team)}`
+        : '';
+    if (stamp !== progressStamp) {
+      progressStamp = stamp;
+      setCardProgress(card, progressStack(aggregate, team));
+    }
+  }
+
+  /** The team's own presentation words, as one comparable string. */
+  function teamStamp(team) {
+    const steps = Array.isArray(team?.steps) ? team.steps : [];
+    return `${team?.state ?? ''}|${team?.waiting ?? ''}|` +
+      steps.map((step) => `${step.id}:${step.state}:${step.presentation?.key ?? ''}:${step.needs ?? ''}`).join(',');
+  }
+
+  /**
+   * THE CARD'S PROGRESS REGION — the server's aggregate, and BELOW it the shared workflow in the server's own words.
+   *
+   * The aggregate answers "how much is done"; the step pills answer "is it stuck, and on what". They are separate
+   * nodes for a reason: the aggregate is the same region every session card draws, while the workflow row exists only
+   * for a main session that declared a plan.
+   */
+  function progressStack(aggregate, team) {
+    const summary = groupProgressRegion(aggregate);
+    const steps = teamStepsRegion(team, {
+      onResume: typeof view.handlers.resume === 'function'
+        ? (step) => view.handlers.resume(view.group, step)
+        : null
+    });
+    // ONE REGION, NOT A WRAPPER FOR NOTHING: a group that declared no plan draws exactly the aggregate, in the same
+    // node the session cards use — the stack exists only where there is a second thing to stack.
+    if (!steps) return summary;
+    if (!summary) return el('div', { class: 'session-progress-stack' }, steps);
+    return el('div', { class: 'session-progress-stack' }, summary, steps);
   }
 
   /** Disables what must not be clicked while a parent-wide operation runs, and shows what is running. */

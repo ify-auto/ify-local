@@ -56,6 +56,19 @@ class FakeAudio {
 
 const at = (url) => FakeAudio.instances.find((instance) => instance.url.endsWith(url));
 
+/** Resolves every play promise still pending, so the process has nothing left hanging at exit. */
+const settle = () => {
+  for (const instance of FakeAudio.instances) {
+    for (const play of instance.plays) {
+      try {
+        play.resolve();
+      } catch {
+        // Already settled (or rejected) — nothing to do.
+      }
+    }
+  }
+};
+
 section(1, 'the logical names map to the shipped files');
 
 check(audioUrl('notification') === '/media/notification.mp3', 'notification maps to its file');
@@ -119,7 +132,7 @@ section(3, 'prime is silent, idempotent, and never cuts off a sound that started
   const first = audio.prime();
 
   check(first.ok === true && first.primed === true, 'the first prime runs');
-  check(FakeAudio.instances.length === 5, 'all five shipped sounds are prepared', String(FakeAudio.instances.length));
+  check(FakeAudio.instances.length === 12, 'every shipped sound is prepared (11 + the legacy warning)', String(FakeAudio.instances.length));
   check(
     FakeAudio.instances.every((element) => element.plays.length === 1 && element.plays[0].muted === true),
     'every priming play is muted'
@@ -169,5 +182,78 @@ section(4, 'prime never mutes a sound that is already audible');
   check(outcome.ok === true, 'the in-flight sound is unaffected', JSON.stringify(outcome));
 }
 
+section(5, 'distinct sounds are all heard; the same sound is restarted, never layered');
+
+/** An element that can report `ended`, like a real one. */
+class EndableAudio extends FakeAudio {
+  constructor(url) {
+    super(url);
+    this.listeners = new Map();
+  }
+
+  addEventListener(name, handler) {
+    const list = this.listeners.get(name) ?? [];
+    list.push(handler);
+    this.listeners.set(name, list);
+  }
+
+  ended() {
+    for (const handler of this.listeners.get('ended') ?? []) handler();
+    this.listeners.set('ended', []);
+  }
+}
+
+{
+  FakeAudio.instances = [];
+  const audio = createAudioService({ AudioCtor: EndableAudio });
+  const heard = [];
+  const first = audio.play('in');
+  const element = at('/media/in.mp3');
+  heard.push(element.plays.length);
+  element.plays[0].resolve();
+  const started = await first;
+  check(started.ok === true && started.played === true, 'the first sound starts at once');
+
+  // A DIFFERENT sound is heard immediately — delaying it would report the workflow late.
+  const other = audio.play('deny');
+  check(at('/media/deny.mp3')?.plays.length === 1, 'a different sound plays immediately, beside it', JSON.stringify(heard));
+  at('/media/deny.mp3').plays[0].resolve();
+  const second = await other;
+  check(second.ok === true && second.restarted === undefined, 'and it is its own event', JSON.stringify(second));
+
+  // THE SAME SOUND AGAIN restarts the element instead of stacking a second copy.
+  const again = audio.play('deny');
+  const deny = at('/media/deny.mp3');
+  check(deny.plays.length === 2 && deny.plays[1].at === 0, 'the same sound restarts from the beginning');
+  deny.plays[1].resolve();
+  const repeated = await again;
+  check(repeated.restarted === true, 'and is reported as a restart', JSON.stringify(repeated));
+
+  check(audio.state().playing === 'deny', 'the element in flight is the one last started', JSON.stringify(audio.state()));
+  deny.ended();
+  check(audio.state().playing === null, 'and it is forgotten when it ends');
+  settle();
+}
+
+{
+  FakeAudio.instances = [];
+  const audio = createAudioService({ AudioCtor: EndableAudio });
+  const first = audio.play('in');
+  const element = at('/media/in.mp3');
+  element.plays[0].reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }));
+  const outcome = await first;
+  check(outcome.ok === false && outcome.reason === 'blocked', 'a refused sound is a result', JSON.stringify(outcome));
+  check(audio.state().playing === null, 'and it does not stay claimed as playing');
+}
+
+{
+  FakeAudio.instances = [];
+  const audio = createAudioService({ AudioCtor: EndableAudio });
+  const unknown = await audio.play('alarm');
+  check(unknown.ok === false && unknown.reason === 'unknown_type', 'an unknown name plays nothing');
+  check(FakeAudio.instances.length === 0, 'and creates no element');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
+

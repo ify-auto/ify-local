@@ -17,6 +17,7 @@
  */
 
 import { el } from '../core/ui.js';
+import { actionButton } from './form.js';
 
 const isCount = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
@@ -27,6 +28,153 @@ const STEP_STATUS = Object.freeze({
   fail: 'Failed',
   skip: 'Skipped'
 });
+
+/**
+ * THE MAIN SESSION'S PROGRESS REGION — the whole group's work, in the same shell a session uses.
+ *
+ * `progress` is the SERVER's aggregate (`groupStatus().progress`, computed by `src/session/progress.js`);
+ * this function only draws it. Nothing is recomputed here: `current`, `total`, `percent`, the buckets and
+ * the status word are the server's, so the parent card and the child cards can never disagree about what has
+ * been done.
+ *
+ * The buckets that are ZERO are not drawn, so the row says what is true and nothing else, and the label of
+ * each pill is the word the server used (`success`, `done`, `running`, `pending`, `skip`, `fail`, `blocked`,
+ * `stopped`). Tone follows the existing vocabulary — colour is never the only signal, because the word is
+ * printed inside the pill.
+ *
+ * @param {object|null} progress
+ * @returns {HTMLElement|null}
+ */
+export function groupProgressRegion(progress) {
+  if (!progress || typeof progress !== 'object') return null;
+
+  const status = typeof progress.status === 'string' && progress.status.trim() ? progress.status.trim() : null;
+  const message = typeof progress.message === 'string' && progress.message.trim() ? progress.message.trim() : null;
+  const current = isCount(progress.current) ? progress.current : null;
+  const total = isCount(progress.total) ? progress.total : null;
+  const percent = typeof progress.percent === 'number' && Number.isFinite(progress.percent) ? barWidth(progress.percent) : null;
+  const steps = progress.steps && typeof progress.steps === 'object' ? progress.steps : {};
+  const buckets = ['success', 'done', 'running', 'pending', 'skip', 'fail', 'blocked', 'stopped']
+    .filter((name) => isCount(steps[name]) && steps[name] > 0);
+
+  if (status === null && message === null && percent === null && buckets.length === 0) return null;
+  const head =
+    status === null && percent === null
+      ? null
+      : el(
+          'div',
+          { class: 'session-progress-head' },
+          status === null ? null : el('span', { class: 'session-progress-status', text: status, title: status }),
+          percent === null ? null : el('span', { class: 'session-progress-percent mono', text: `${formatPercent(percent)}%` })
+        );
+
+  let bar = null;
+  const values =
+    current !== null && total !== null ? el('span', { class: 'session-progress-values mono', text: `${current} / ${total}` }) : null;
+  if (percent !== null && current !== null && total !== null) {
+    const fill = el('div', { class: 'session-progress-fill' });
+    fill.style.width = `${percent}%`;
+    bar = el(
+      'div',
+      { class: 'session-progress-bar' },
+      values,
+      el(
+        'div',
+        {
+          class: 'session-progress-track',
+          role: 'progressbar',
+          'aria-valuemin': '0',
+          'aria-valuemax': '100',
+          'aria-valuenow': String(Math.round(percent)),
+          'aria-valuetext': `${current} of ${total} steps`
+        },
+        fill
+      )
+    );
+  } else if (values !== null) {
+    bar = el('div', { class: 'session-progress-bar is-values-only' }, values);
+  }
+
+  return el(
+    'div',
+    { class: `session-progress is-group${status ? ` is-${status}` : ''}`, title: message ?? '', 'aria-label': message ?? '' },
+    head,
+    bar,
+    buckets.length
+      ? el('p', { class: 'session-progress-message', text: buckets.map((name) => `${steps[name]} ${name}`).join(' · ') })
+      : null
+  );
+}
+
+/**
+ * THE MAIN SESSION'S SHARED WORKFLOW — one pill per step, in the SERVER's own words.
+ *
+ * This is the region that answers "is it stuck?". Every word comes from `team.steps[].presentation`, which the server
+ * DERIVES from its records: `Running`, `Retrying`, `Reassigned`, `Waiting`, `Action required`, `Success`,
+ * `Terminal failure`. A surface that decided any of that by reading an error message would be inventing the state it
+ * is supposed to report, and a recoverable failure being retried elsewhere would read as a dead workflow — exactly
+ * the freeze this replaces.
+ *
+ * A step that needs a person carries the ONE action that can move it: `Resume`, which tells the server the human part
+ * is done and puts the SAME step back into the workflow. It is offered only where the server says `needs: 'user'`.
+ *
+ * @param {object|null} team - `groupStatus().team` (the derived team view)
+ * @param {{onResume?: ((step: string) => Promise<any>)|null}} [handlers]
+ * @returns {HTMLElement|null}
+ */
+export function teamStepsRegion(team, { onResume = null } = {}) {
+  const steps = Array.isArray(team?.steps) ? team.steps.filter((step) => step && typeof step.id === 'string') : [];
+  if (steps.length === 0) return null;
+
+  const list = el('ul', {
+    class: 'session-progress-steps session-team-steps',
+    'aria-label': 'shared workflow'
+  });
+
+  for (const step of steps) {
+    const presentation = step.presentation ?? {};
+    const key = typeof presentation.key === 'string' && presentation.key ? presentation.key : 'waiting';
+    const label = typeof presentation.label === 'string' && presentation.label ? presentation.label : 'Waiting';
+    const tone = typeof presentation.tone === 'string' && presentation.tone ? presentation.tone : 'idle';
+    const hint = typeof presentation.hint === 'string' && presentation.hint ? presentation.hint : null;
+    const needsUser = step.needs === 'user';
+
+    const row = el(
+      'li',
+      {
+        class: `session-progress-step is-${tone}`,
+        'data-presentation': key,
+        'data-step': step.id,
+        title: hint ? `${step.id}: ${label} — ${hint}` : `${step.id}: ${label}`,
+        'aria-label': `${step.id}: ${label}`
+      },
+      el('span', { class: 'session-progress-step-mark', 'aria-hidden': 'true' }),
+      el('span', { class: 'session-progress-step-label', text: step.id }),
+      el('span', { class: 'session-progress-step-status', text: label })
+    );
+
+    if (hint) row.append(el('span', { class: 'session-progress-step-hint', text: hint }));
+
+    if (needsUser) {
+      row.classList.add('is-action-required');
+      if (typeof onResume === 'function') {
+        row.append(
+          actionButton('Resume', {
+            size: 'sm',
+            kind: 'secondary',
+            title: `the operator has done what ${step.id} asked — hand it back to the workflow`,
+            busyLabel: 'Resuming…',
+            run: () => onResume(step.id)
+          })
+        );
+      }
+    }
+
+    list.append(row);
+  }
+
+  return list;
+}
 
 /**
  * One step's result, as ONE BADGE.

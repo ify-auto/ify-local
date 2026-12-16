@@ -16,7 +16,7 @@
  */
 
 import { createGmailController } from './controller.js';
-import { createGmailStore } from './store.js';
+import { createGmailStore, profilesWithAuthorization } from './store.js';
 
 /** A registry refusal in the shape the rest of the backend uses. */
 const refusal = (error, message, extra = {}) => ({ ok: false, error, message, ...extra });
@@ -95,6 +95,18 @@ export function createGmailRegistry({
   }
 
   /**
+   * THE PROFILES THAT REALLY HOLD A MAILBOX — one row in `profile_gmail` each.
+   *
+   * `/api/status` used to answer this question with the number of LOCAL PROFILES, so a freshly created profile made the
+   * instance read as "3 mailboxes" while only 2 were connected — and a payload's AUTH, which needs the consent mail,
+   * then failed with `no Gmail account is connected` on a client that looked ready. The two numbers are different
+   * facts and this is the one a surface means.
+   */
+  function connectedProfiles() {
+    return profilesWithAuthorization().map((row) => row.profileId);
+  }
+
+  /**
    * Cancels every waiting attempt and frees every callback port.
    *
    * Called on shutdown: a listener must not outlive the process that can complete its attempt.
@@ -104,5 +116,5 @@ export function createGmailRegistry({
     return { ok: true, cancelled: results.reduce((total, entry) => total + (entry?.cancelled ?? 0), 0) };
   }
 
-  return { forProfile, controllerFor, status, pendingProfiles, close };
+  return { forProfile, controllerFor, status, pendingProfiles, connectedProfiles, close };
 }
