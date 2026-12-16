@@ -68,6 +68,11 @@ import * as db from './sqlite/index.js';
 import * as notificationStore from './notifications/store.js';
 import { createInbox } from './notifications/inbox.js';
 import { createNotificationObserver } from './notifications/observer.js';
+import { createTelegramController } from './telegram/controller.js';
+import { createTelegramOnboarding } from './telegram/onboarding.js';
+import { createUpdateGate } from './telegram/update-gate.js';
+import { createTelegramBot } from './telegram/bot.js';
+import { telegramKeyFile as defaultTelegramKeyFile } from './paths.js';
 
 /**
  * Builds the application.
@@ -105,6 +110,11 @@ export function createApplication({
   // A TEST seam: the URL the session navigates to (defaults to Google Cloud Console). A suite points it at
   // its own local server so it never touches Google.
   consoleUrl = null,
+  // TEST seams for the TELEGRAM channel: the Bot API client a suite supplies (so nothing is sent to
+  // Telegram) and the key file that seals the token (so a suite never writes next to real data).
+  // Production omits both.
+  telegramBot = null,
+  telegramKeyFile = null,
   log = createLogger('app')
 } = {}) {
   db.open(databaseFile ?? undefined);
@@ -501,6 +511,43 @@ export function createApplication({
   });
   const inbox = createInbox({ observer: notificationObserver });
 
+  /**
+   * TELEGRAM — the SECOND, OPTIONAL delivery channel, and it is deliberately NOT the inbox.
+   *
+   * It subscribes to nothing the inbox publishes: it is fed by the payload's own events as THIS
+   * process accepts them (`bridge.js` -> the dispatcher -> `noteEvent`). The active manifest is its
+   * only event vocabulary, so when a new payload is installed its selection is synchronized with the
+   * new declarations (`sync`, called from the update path below).
+   */
+  const telegramFile = telegramKeyFile ?? defaultTelegramKeyFile;
+  // ONE Bot API client for delivery and setup: a stateless wrapper, so sharing it adds no consumer.
+  const telegramBotClient = telegramBot ?? createTelegramBot();
+  // ONE `getUpdates` gate for both features that read updates (see `telegram/update-gate.js`).
+  const telegramGate = createUpdateGate();
+
+  const telegram = createTelegramController({
+    payloads,
+    bot: telegramBotClient,
+    file: telegramFile,
+    gate: telegramGate,
+    log: createLogger('telegram')
+  });
+
+  /**
+   * THE GUIDED SETUP — a separate service over the SAME configuration row and the SAME Bot API client.
+   *
+   * It shares the `getUpdates` gate with chat discovery, so the wizard waiting for Start and the
+   * management action "find my chat" can never poll Telegram at the same time.
+   */
+  const telegramOnboarding = createTelegramOnboarding({
+    bot: telegramBotClient,
+    file: telegramFile,
+    gate: telegramGate,
+    refreshBot: () => telegram.refreshBot(),
+    disconnect: () => telegram.disconnect(),
+    log: createLogger('telegram')
+  });
+
   const updates = createUpdateSocket({
     api,
     onUpdate: async (change) => {
@@ -514,6 +561,13 @@ export function createApplication({
           error: outcome?.error ?? 'payload_update_not_applied',
           message: outcome?.message ?? null
         });
+      }
+      // A NEW ACTIVE MANIFEST REDEFINES THE EVENTS. The Telegram selection follows it: selections for
+      // events that still exist are kept, removed declarations are dropped, new ones arrive UNSELECTED.
+      try {
+        telegram.sync();
+      } catch (error) {
+        log.problem('telegram', { step: 'sync-failed', message: error?.message ?? null });
       }
       return outcome;
     },
@@ -622,6 +676,7 @@ export function createApplication({
         events: dispatcher,
         sessions,
         payloads,
+        telegram,
         authorized: authorizationGate,
         log: createLogger('bridge')
       }),
@@ -1119,6 +1174,13 @@ export function createApplication({
     } catch {
       // No subscriber.
     }
+    // A queued Telegram delivery writes to the ledger; it is given a moment to settle so a shutdown
+    // cannot close the database under it. The wait is bounded and a failure is never fatal.
+    try {
+      await Promise.race([telegram.idle(), new Promise((resolve) => setTimeout(resolve, 2000).unref?.())]);
+    } catch {
+      // A delivery that cannot settle is recorded (or abandoned) with the rest of this process.
+    }
     db.close();
     return { ok: true };
   }
@@ -1277,6 +1339,16 @@ export function createApplication({
      * read methods feed the page's initial, SILENT inbox render.
      */
     notifications: inbox,
+    /**
+     * THE TELEGRAM CHANNEL — configuration, the active manifest's events, the connection test and the
+     * delivery ledger. It never reads the inbox and the inbox never reads it.
+     */
+    telegram,
+    /**
+     * THE TELEGRAM SETUP WIZARD — a separate service over the same configuration row. `status` is the
+     * authoritative state a page resumes from; it never carries the token.
+     */
+    telegramOnboarding,
     api,
     store,
 

@@ -75,6 +75,9 @@ const isText = (value) => typeof value === 'string' && value.trim().length > 0;
  * @param {object} options.dataScope - the one declared-variable scope resolver
  * @param {object|null} [options.mail] - the mailbox service
  * @param {object} options.events - the EventDispatcher (local handlers + main-server forwarding)
+ * @param {object|null} [options.telegram] - the Telegram controller (`noteEvent`). When present, an
+ *   ACCEPTED event is reported to it AFTER the dispatch answer exists; it is optional so a bridge can
+ *   be built without the channel, and it can never change the dispatch answer.
  * @param {object} options.sessions - the session manager (`get`, `pageNavigation`)
  * @param {object} options.payloads - the payload pipeline (`active`)
  * @param {() => {ok: boolean}} [options.authorized] - the local authorization gate
@@ -92,6 +95,7 @@ export function createSessionBridge({
   dataScope,
   mail = null,
   events,
+  telegram = null,
   sessions,
   payloads,
   authorized = null,
@@ -348,7 +352,35 @@ const served = (data) => ({ ok: true, data: data === undefined ? null : data });
       }
     );
 
-    if (result?.ok === true) return served(result);
+    if (result?.ok === true) {
+      /**
+       * THE TELEGRAM CHANNEL, fed by THIS local instance's own accepted event.
+       *
+       * It is reported AFTER the dispatcher answered, it is not awaited, and it cannot throw into this
+       * request: an alert is an additional side effect, never part of the event's outcome. `noteEvent`
+       * re-checks the event type against the active manifest and the operator's selection, so an
+       * unselected event (or one a new manifest no longer declares) produces nothing.
+       */
+      try {
+        telegram?.noteEvent?.(
+          {
+            type,
+            name: isText(payload.name) ? payload.name.trim() : null,
+            data: isPlainObject(payload.data) ? payload.data : {},
+            sessionId,
+            executionId: context.executionId,
+            at: iso()
+          },
+          { url: context.url, pageId: context.pageId, sessionId, executionId: context.executionId }
+        );
+      } catch (error) {
+        log.problem('telegram', {
+          step: 'note-failed',
+          message: String(error?.message ?? error).slice(0, 160)
+        });
+      }
+      return served(result);
+    }
     return refused(result?.error ?? 'not_delivered', result?.message ?? 'the event was not accepted');
   }
 

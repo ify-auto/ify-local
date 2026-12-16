@@ -589,6 +589,187 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
     }
   });
 
+  // ---- telegram ---------------------------------------------------------------
+  /**
+   * THE TELEGRAM CHANNEL — the local server's ADDITIONAL notification destination.
+   *
+   * These routes configure it and read its diagnostics; none of them sends anything except the Test
+   * action, and no response ever carries the bot token (the controller's public document holds a
+   * masked hint and nothing else). Alerts themselves are not triggered from here: they follow the
+   * events this process receives from the payload it is running.
+   *
+   * Every refusal is answered with `ok: false` and a code the page can show (`chat_id_invalid`,
+   * `telegram_authentication`, …), so a validation failure is a result the user reads rather than a
+   * generic HTTP error.
+   */
+  server.get('/api/telegram', (req, res, next) => {
+    try {
+      res.json({ ok: true, telegram: app.telegram.status() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Save or update the bot token / chat id. A blank token preserves the stored one. */
+  server.post('/api/telegram', (req, res, next) => {
+    try {
+      res.json(app.telegram.save(req.body ?? {}));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Save the bot token, and link the chat that has pressed Start (no numeric id is ever asked for). */
+  server.post('/api/telegram/chat', async (req, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      const chosen = body.chatId === undefined || body.chatId === null ? {} : { chatId: String(body.chatId) };
+      res.json(await app.telegram.discoverChat(chosen));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Enable or disable Telegram delivery. Enabling requires a usable configuration. */
+  server.patch('/api/telegram', (req, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      res.json(app.telegram.setEnabled(body.enabled));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Save the selected event types. An unknown type of the ACTIVE manifest is refused. */
+  server.put('/api/telegram/events', (req, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      res.json(app.telegram.selectEvents(body.events));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Send one real test message and report what Telegram actually said. */
+  server.post('/api/telegram/test', async (req, res, next) => {
+    try {
+      res.json(await app.telegram.test());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** The delivery ledger, newest first — a diagnostic list, never the message text. */
+  server.get('/api/telegram/deliveries', (req, res, next) => {
+    try {
+      const limit = Number(req.query?.limit);
+      const options = Number.isInteger(limit) && limit > 0 ? { limit } : {};
+      res.json({ ok: true, deliveries: app.telegram.deliveries(options) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * THE GUIDED SETUP ROUTES — first-time onboarding, kept apart from delivery configuration.
+   *
+   * Every answer carries the PUBLIC onboarding document (never a token): the page can repaint the
+   * whole wizard from any response, which is what makes a refresh or a failed step resumable. A
+   * refusal is `ok: false` with a code and a sentence; the progress already made is preserved.
+   */
+  server.get('/api/telegram/onboarding', (req, res, next) => {
+    try {
+      res.json({
+        ok: true,
+        onboarding: app.telegramOnboarding.status(),
+        telegram: app.telegram.status()
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Starts or resumes setup, generating `ify_########_bot` unless one already exists. */
+  server.post('/api/telegram/onboarding/start', (req, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      res.json(app.telegramOnboarding.start({ regenerate: body.regenerate === true }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Persists which wizard screen is open, so a refresh resumes exactly there. */
+  server.post('/api/telegram/onboarding/step', (req, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      res.json(app.telegramOnboarding.advance(body.screen));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Validates the BotFather token with `getMe`, then seals it. The token is never answered back. */
+  server.post('/api/telegram/onboarding/token', async (req, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      res.json(await app.telegramOnboarding.connect(body.token));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Applies one branding operation (`name`, `description`, `shortDescription`, `photo`, `verify`) or all. */
+  server.post('/api/telegram/onboarding/brand', async (req, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      const step = typeof body.step === 'string' && body.step ? body.step : 'all';
+      res.json(await app.telegramOnboarding.brand(step, { force: body.force === true }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** One long-poll slice of "waiting for the user to press Start"; repeated only while the step is open. */
+  server.post('/api/telegram/onboarding/wait', async (req, res, next) => {
+    try {
+      const body = isPlainObject(req.body) ? req.body : {};
+      const timeout = Number(body.timeout);
+      res.json(
+        await app.telegramOnboarding.waitForStart(Number.isFinite(timeout) ? { timeout } : {})
+      );
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Sends the final connection message; only Telegram's confirmation completes setup. */
+  server.post('/api/telegram/onboarding/test', async (req, res, next) => {
+    try {
+      res.json(await app.telegramOnboarding.completeTest());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Re-reads the bot identity from Telegram, without asking for the token again. */
+  server.post('/api/telegram/bot/refresh', async (req, res, next) => {
+    try {
+      res.json(await app.telegramOnboarding.refreshBot());
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /** Forgets the bot and the chat; delivery is disabled and the event selection is kept. */
+  server.post('/api/telegram/disconnect', (req, res, next) => {
+    try {
+      res.json(app.telegramOnboarding.disconnect());
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // ---- proxies ----------------------------------------------------------------
   // Every proxy operation is LOCAL. Nothing here reaches the main server, and a password is never
   // returned: `hasPassword` is all a caller learns.

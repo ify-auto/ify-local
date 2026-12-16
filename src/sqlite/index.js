@@ -711,6 +711,45 @@ export const migrations = [
       ALTER TABLE session_groups ADD COLUMN completed_at TEXT
         CHECK (completed_at IS NULL OR datetime(completed_at) IS NOT NULL);
     `
+  },
+  {
+    version: 22,
+    name: 'telegram-deliveries',
+    up: `
+      -- THE TELEGRAM DELIVERY LEDGER: one row per LOCAL-SERVER EVENT that was considered for a
+      -- Telegram alert, and how far its delivery got.
+      --
+      -- WHY A TABLE. Two requirements can only be met with a persisted record:
+      --
+      --   DEDUPLICATION  the primary key is the event's STABLE IDENTITY (a hash of the type, the
+      --                  emission's own name, and the session/execution that produced it). A claim is
+      --                  an INSERT ... ON CONFLICT DO NOTHING, so the same event delivered twice — a
+      --                  retried frame, a reconnect, a restart — can never send a second message.
+      --   DIAGNOSTICS    'pending' / 'sent' / 'failed' plus the attempt count and a safe error code
+      --                  are what the Telegram tab reads. The record is separate from the automation
+      --                  event's own outcome, so a delivery failure changes nothing about the run.
+      --
+      -- NOTHING SENSITIVE IS STORED: no message text, no chat id, no bot token, no event data. The
+      -- columns are the event's type/name, the session/execution reference, a timestamp and the
+      -- delivery's own status.
+      CREATE TABLE telegram_deliveries (
+        id           TEXT PRIMARY KEY CHECK (id <> ''),
+        type         TEXT NOT NULL CHECK (type <> ''),
+        event_name   TEXT,
+        session_id   TEXT,
+        execution_id TEXT,
+        at           TEXT NOT NULL CHECK (datetime(at) IS NOT NULL),
+        status       TEXT NOT NULL DEFAULT 'pending'
+                     CHECK (status IN ('pending', 'sent', 'failed')),
+        attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        error        TEXT,
+        created_at   TEXT NOT NULL DEFAULT ${NOW} CHECK (${isTime('created_at')}),
+        updated_at   TEXT NOT NULL DEFAULT ${NOW} CHECK (${isTime('updated_at')})
+      ) STRICT;
+
+      CREATE INDEX idx_telegram_deliveries_at ON telegram_deliveries (at DESC, created_at DESC);
+      CREATE INDEX idx_telegram_deliveries_status ON telegram_deliveries (status, created_at DESC);
+    `
   }
 ];
 

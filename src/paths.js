@@ -84,8 +84,30 @@ export const gmailKeyFile = fromEnv('LOCAL_GMAIL_KEY_FILE', resolve(configDir, '
  */
 export const accessKeyFile = fromEnv('LOCAL_ACCESS_KEY_FILE', resolve(configDir, 'access-key.key'));
 
+/**
+ * The key that seals the configured TELEGRAM BOT TOKEN at rest.
+ *
+ * A third file, for the same reason the first two are separate: forgetting the bot token must not
+ * invalidate a mailbox or a saved sign-in, and deleting this one file is a working "disconnect
+ * Telegram". The token itself is never written to the database in clear text.
+ */
+export const telegramKeyFile = fromEnv('LOCAL_TELEGRAM_KEY_FILE', resolve(configDir, 'telegram.key'));
+
 /** The static control surface served by the local HTTP server. */
 export const publicDir = resolve(localRoot, 'public');
+
+/**
+ * The IFY avatar uploaded to a newly connected bot.
+ *
+ * It is the SAME shipped brand asset the page shows, resized once to a square 512×512 JPEG at build
+ * time — Telegram accepts a static profile photo only as a JPG, and the full-resolution wordmark is
+ * larger than a bot profile needs. Nothing is generated at runtime and no placeholder is ever used:
+ * if this file cannot be read, branding reports that instead of pretending it succeeded.
+ */
+export const telegramBrandLogoFile = fromEnv(
+  'LOCAL_TELEGRAM_LOGO_FILE',
+  resolve(publicDir, 'assets', 'brand', 'ify-bot.jpg')
+);
 
 /**
  * The notification sounds shipped with the panel (read-only, served under `/media/<name>.mp3`).

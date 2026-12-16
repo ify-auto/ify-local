@@ -54,13 +54,14 @@ function focusInto(modal) {
  * operator was before it opened — which is the layer beneath it, when there is one.
  *
  * @param {string} title
- * @param {{ wide?: boolean, full?: boolean, size?: ''|'auto', desc?: string, iconName?: string }} [options]
+ * @param {{ wide?: boolean, full?: boolean, size?: ''|'auto', desc?: string, iconName?: string, onClose?: () => void }} [options]
  *   `size: 'auto'` measures the dialog by its CONTENT (`max-content`, clamped to a minimum, a maximum and
  *   the window) instead of fixing its width — for a body that is itself a layout, such as a calendar. It is
- *   opt-in on purpose: every other dialog keeps the width it was designed for.
+ *   opt-in on purpose: every other dialog keeps the width it was designed for. `onClose` is called once,
+ *   after the layer is gone, for a wizard that has to stop an in-flight wait or refresh the page behind it.
  * @returns {{ body: HTMLElement, footer: HTMLElement, close: () => void }}
  */
-export function openModal(title, { wide = false, full = false, size = '', desc = '', iconName = '' } = {}) {
+export function openModal(title, { wide = false, full = false, size = '', desc = '', iconName = '', onClose = null } = {}) {
   const root = document.getElementById('modal-root');
 
   // WHERE THE OPERATOR WAS, so closing puts them back instead of dropping focus on the document.
@@ -152,6 +153,16 @@ export function openModal(title, { wide = false, full = false, size = '', desc =
     // that is now on top (so a keyboard user is never dropped onto the page behind a modal).
     if (previous && typeof previous.focus === 'function' && previous.isConnected) previous.focus();
     else if (below) focusInto(below.modal);
+
+    // THE CALLER'S OWN EXIT HOOK, once. It runs after the layer is gone so a wizard can stop a wait or
+    // refresh the panel without touching a dialog that is still on its way out.
+    if (typeof onClose === 'function') {
+      try {
+        onClose();
+      } catch {
+        // A close callback must never make dismissal fail.
+      }
+    }
   }
 
   backdrop.addEventListener('pointerdown', (event) => {

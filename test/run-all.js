@@ -115,6 +115,12 @@ export const SUITES = Object.freeze([
   { name: 'unit/security', file: 'unit/security.test.js', group: 'unit' },
   { name: 'unit/upstream-socket', file: 'unit/upstream-socket.test.js', group: 'unit' },
   { name: 'unit/notifications', file: 'unit/notifications.test.js', group: 'unit' },
+  // THE TELEGRAM CHANNEL: configuration, sealed token, manifest events, selection, dedup and retries.
+  { name: 'unit/telegram', file: 'unit/telegram.test.js', group: 'unit' },
+  // THE NOTIFICATIONS PAGE'S TWO TABS, and the shared pagination both of them use.
+  { name: 'unit/telegram-page', file: 'unit/telegram-page.test.js', group: 'unit' },
+  // FIRST-TIME SETUP: username, token proof, branding, private Start capture, final test, disconnect.
+  { name: 'unit/telegram-onboarding', file: 'unit/telegram-onboarding.test.js', group: 'unit' },
   { name: 'unit/audio', file: 'unit/audio.test.js', group: 'unit' },
   { name: 'contract/main-server', file: 'contract/main-server.test.js', group: 'contract' },
   { name: 'contract/session-bridge', file: 'contract/session-bridge.test.js', group: 'contract' },
@@ -142,6 +148,10 @@ export const SUITES = Object.freeze([
   { name: 'integration/card-shell', file: 'integration/card-shell.test.js', group: 'integration' },
   { name: 'integration/cpanel-shell', file: 'integration/cpanel-shell.test.js', group: 'integration' },
   { name: 'integration/notifications-page', file: 'integration/notifications-page.test.js', group: 'integration' },
+  // THE TWO TABS, IN REAL CHROME: shared pagination on both, the Telegram configuration and its test.
+  { name: 'integration/notifications-telegram', file: 'integration/notifications-telegram.test.js', group: 'integration' },
+  // THE SEVEN-SCREEN WIZARD, IN REAL CHROME: BotFather, token, branding retry, Start, final test.
+  { name: 'integration/telegram-onboarding', file: 'integration/telegram-onboarding.test.js', group: 'integration' },
   { name: 'integration/notifications-shell', file: 'integration/notifications-shell.test.js', group: 'integration' },
   { name: 'integration/authorization-loss', file: 'integration/authorization-loss.test.js', group: 'integration' },
   { name: 'integration/payload-page', file: 'integration/payload-page.test.js', group: 'integration' },

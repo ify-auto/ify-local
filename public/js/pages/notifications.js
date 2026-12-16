@@ -1,17 +1,25 @@
 /**
- * Notifications — what this client received from the main server.
+ * Notifications — TWO tabs, TWO responsibilities, ONE page.
  *
- * THE PAGE IS BUILT ONCE AND PATCHED, NEVER REBUILT FOR ONE ARRIVAL. The header and the Inbox
- * panel are created when the route renders; a live notification inserts ONE card into the
- * existing grid. The sound and the unread count belong to the GLOBAL notification center
- * (`core/notifications.js`), which stays active on every page.
+ *   Notifications  what the MAIN SERVER said. The existing in-app inbox, unchanged: the same cards,
+ *                  the same actions (View data, Remove), the same 24-hour window, the same sound
+ *                  ownership (`core/notifications.js`), the same stream. This tab is only re-laid-out:
+ *                  its list is paginated with the SHARED pagination so a long inbox never scrolls.
+ *   Telegram       the LOCAL server's additional channel: which bot and chat receive alerts, which
+ *                  events of the ACTIVE manifest are subscribed, and what happened to each delivery.
+ *                  `pages/telegram-panel.js` owns it, and it is mounted when the tab is first shown.
  *
- * THE CARD IS THE SHARED CARD SHELL. The title is its heading; the message and timestamp are
- * fields in its body; the footer carries the one Remove action.
+ * WHY THE SPLIT. The two subjects share a page because they share a word — "notifications" — and for
+ * no other reason. A Telegram setting is not an inbox entry, and an inbox entry never becomes a
+ * Telegram message: the alert channel is fed by the payload's events, not by this inbox.
  *
- * READING: displaying the page marks the current cards read. A notification that arrives
- * while the tab is hidden stays unread until the tab is visible again. The sidebar count is
- * updated from each API response, and the page never plays a sound — the center does, once.
+ * THE INBOX IS BUILT ONCE AND PATCHED, NEVER REBUILT FOR ONE ARRIVAL. The header and the Inbox panel
+ * are created when the route renders; a live notification inserts ONE card into the existing grid
+ * (and drops the card that fell off the current page, if the page was full). The sound and the unread
+ * count belong to the GLOBAL notification center, which stays active on every page.
+ *
+ * READING: displaying this tab marks the current cards read. A notification that arrives while the
+ * tab is hidden, or while the Telegram tab is selected, stays unread until the inbox is visible again.
  */
 
 import { api } from '../core/api.js';
@@ -24,17 +32,33 @@ import { loadingState, errorState, emptyState } from '../components/states.js';
 import { confirmModal, openModal } from '../core/dialog.js';
 import { failed, ok } from '../core/notify.js';
 import { subscribe, setUnread, refreshUnread } from '../core/notifications.js';
+import { createTabs } from '../components/tabs.js';
+import { pagination, pageOf, PAGE_SIZE } from '../components/pagination.js';
+import { mountTelegramPanel } from './telegram-panel.js';
+
+/** The two tabs, and only the two. */
+const TABS = [
+  { id: 'notifications', title: 'Notifications', iconName: 'inbox' },
+  { id: 'telegram', title: 'Telegram', iconName: 'send' }
+];
 
 /** True when the main server sent the event's data object with this notification. */
 const hasData = (notification) => notification?.data !== null && notification?.data !== undefined;
 
+/** The empty state, used only when the inbox has no entry at all. */
+const inboxEmpty = () =>
+  emptyState({
+    title: 'No notifications',
+    message: 'A message appears here as soon as the main server sends one over the connected socket.',
+    iconName: 'inbox'
+  });
+
 /**
  * Shows ONE received event data object in the shared modal.
  *
- * THE VALUE IS RENDERED AS IT ARRIVED. It is serialized for display only (indentation and
- * line breaks), never reshaped: the same keys, the same nesting, the same values. It is put
- * in a `<pre>` through `textContent`, so nothing in it can become markup. A value that cannot
- * be rendered still leaves the notification on the page, with the modal saying so.
+ * THE VALUE IS RENDERED AS IT ARRIVED. It is serialized for display only (indentation and line
+ * breaks), never reshaped. It is put in a `<pre>` through `textContent`, so nothing in it can become
+ * markup. A value that cannot be rendered still leaves the notification on the page.
  */
 function showData(notification) {
   const { body, footer, close } = openModal('Notification data', {
@@ -53,8 +77,6 @@ function showData(notification) {
   if (typeof text !== 'string' || text.length === 0) {
     body.append(el('p', { class: 'state-msg', text: 'The notification data could not be rendered.' }));
   } else {
-    // The shared JSON block scrolls on its own, so a large or deeply nested object stays
-    // readable and the modal's own header and footer remain reachable.
     body.append(el('pre', { class: 'code-block', text }));
   }
 
@@ -65,67 +87,91 @@ export default {
   title: 'Notifications',
 
   async render(root) {
+    const actionsHost = el('div', { class: 'page-actions' });
     root.append(
       pageHeader({
         eyebrow: 'Client',
         title: 'Notifications',
-        desc: 'Messages the main server sent to this client. Each one is kept for 24 hours and shown newest first.',
-        actions: [
-          actionButton('Refresh', { size: 'sm', run: () => sync({ initial: true }) }),
-          actionButton('Clear notifications', { kind: 'danger', size: 'sm', run: clearAll })
-        ]
+        desc: 'Messages the main server sent to this client, and the Telegram channel selected events of this local server can use.',
+        actions: [actionsHost]
       })
     );
 
-    const body = el('div', { class: 'page-stack' });
-    const countNode = el('span', { class: 'section-count', text: '\u2026' });
-    // A responsive grid: as many cards per row as the content area allows, one on narrow
-    // layouts. The shared record-grid/compact rules already state that rhythm.
+    // THE INBOX TAB'S OWN STATE. `items` is the whole dataset (newest first); the grid renders ONE
+    // page of it. A live arrival edits both, so the page count and the cards never disagree.
+    let items = [];
+    let page = 0;
+    /** The cards on the CURRENT page, by id (Remove and expiry work on what is displayed). */
+    const cards = new Map();
+
     const listHost = el('div', { class: 'record-grid compact notification-grid' });
+    const pagerHost = el('div', {});
+    const countNode = el('span', { class: 'section-count', text: '\u2026' });
+
     const inbox = panel({
       title: 'Inbox',
       desc: 'Messages received from the main server, newest first. Each is removed 24 hours after it arrived.',
       actions: [countNode],
-      content: listHost
+      content: el('div', { class: 'page-stack' }, listHost, pagerHost)
     });
 
-    body.append(inbox);
-    root.append(body);
+    const tabs = createTabs({
+      tabs: TABS,
+      ariaLabel: 'Notification sections',
+      initial: 'notifications',
+      onSelect: (id) => {
+        // The inbox actions belong to the inbox tab; the Telegram tab carries its own.
+        actionsHost.hidden = id !== 'notifications';
+        if (id === 'telegram') {
+          // Re-read on every visit: a payload installed while this page was open redefines the
+          // available events, and the tab must show the CURRENT manifest's list. The panel keeps its
+          // page indices, so a re-read never moves the pager.
+          void telegramPanel?.load();
+          return;
+        }
+        void markRead();
+      }
+    });
 
-    /** Ids currently shown, and the node each one owns. */
-    const known = new Set();
-    const cards = new Map();
+    let telegramPanel = null;
 
-    /** The panel count, from what is actually on screen. */
+    tabs.panels.get('notifications').append(inbox);
+    telegramPanel = mountTelegramPanel(tabs.panels.get('telegram'));
+    root.append(tabs.element);
+
+    actionsHost.append(
+      actionButton('Refresh', { size: 'sm', run: () => sync({ initial: true }) }),
+      actionButton('Clear notifications', { kind: 'danger', size: 'sm', run: clearAll })
+    );
+
+    /** The panel count, from the WHOLE dataset (not just the visible page). */
     function updateCount() {
-      countNode.textContent = plural(cards.size, 'notification');
+      countNode.textContent = plural(items.length, 'notification');
     }
 
-    /** The empty state, used only when no card is on screen. */
-    function showEmpty() {
-      listHost.replaceChildren(
-        emptyState({
-          title: 'No notifications',
-          message: 'A message appears here as soon as the main server sends one over the connected socket.',
-          iconName: 'inbox'
-        })
-      );
+    /** The shared pager for the current page window. */
+    function renderPager() {
+      const window = pageOf(items, page, PAGE_SIZE);
+      page = window.page;
+      const control = pagination({
+        page: window.page,
+        pages: window.pages,
+        total: window.total,
+        label: 'notifications',
+        onPage: (next) => {
+          page = next;
+          renderPage();
+          void markRead();
+        }
+      });
+      pagerHost.replaceChildren(...(control ? [control] : []));
     }
 
-    /** Builds one card and records its id. */
-    function addCard(notification) {
-      const node = cardOf(notification);
-      known.add(notification.id);
-      cards.set(notification.id, node);
-      return node;
-    }
-
-    /** One notification as a shared card shell. */
+    /** A notification as a shared card shell. */
     function cardOf(notification) {
       const actions = [];
 
-      // ONLY a notification that actually carries data offers the data view. One without it
-      // is rendered exactly as before, with Remove as its only action.
+      // ONLY a notification that actually carries data offers the data view.
       if (hasData(notification)) {
         actions.push(
           button('View data', {
@@ -165,12 +211,45 @@ export default {
       });
     }
 
+    /** Replaces the grid with ONE page of the dataset — the only place a whole page is built. */
+    function renderPage() {
+      const window = pageOf(items, page, PAGE_SIZE);
+      page = window.page;
+      cards.clear();
+
+      if (window.items.length === 0) {
+        listHost.replaceChildren(inboxEmpty());
+        renderPager();
+        updateCount();
+        return;
+      }
+
+      listHost.replaceChildren(
+        ...window.items.map((notification) => {
+          const node = cardOf(notification);
+          cards.set(notification.id, node);
+          return node;
+        })
+      );
+      renderPager();
+      updateCount();
+    }
+
+    /** Replaces the whole dataset — ONLY the initial read and a manual Refresh use this. */
+    function resetList(notifications) {
+      items = Array.isArray(notifications) ? [...notifications] : [];
+      page = 0;
+      renderPage();
+    }
+
+
     /**
-     * The page is displaying the inbox: mark it read and move the one shared sidebar count.
-     * A hidden tab has NOT read anything, so the count stays until it becomes visible.
+     * The inbox is displaying its cards: mark them read and move the one shared sidebar count.
+     * A hidden tab — or the Telegram tab — has NOT read anything, so the count stays.
      */
     async function markRead() {
-      if (!listHost.isConnected || document.visibilityState === 'hidden' || cards.size === 0) return;
+      if (!listHost.isConnected || document.visibilityState === 'hidden') return;
+      if (tabs.selected !== 'notifications' || items.length === 0) return;
 
       try {
         const result = await api.post('/api/notifications/read', {});
@@ -188,13 +267,9 @@ export default {
       try {
         const result = await api.del(`/api/notifications/${encodeURIComponent(notification.id)}`);
 
-        const node = cards.get(notification.id);
-        if (node) node.remove();
+        items = items.filter((entry) => entry.id !== notification.id);
         cards.delete(notification.id);
-        known.delete(notification.id);
-
-        updateCount();
-        if (cards.size === 0) showEmpty();
+        renderPage();
         setUnread(result?.unread ?? 0);
         ok('Notification removed', '');
       } catch (error) {
@@ -207,7 +282,7 @@ export default {
 
     /** Confirms, then clears the whole inbox on the server before emptying the grid. */
     async function clearAll() {
-      if (cards.size === 0) return;
+      if (items.length === 0) return;
 
       const confirmed = await confirmModal(
         'Clear notifications',
@@ -218,66 +293,96 @@ export default {
 
       const result = await api.del('/api/notifications');
 
-      known.clear();
-      cards.clear();
-      listHost.replaceChildren();
-      updateCount();
-      showEmpty();
+      items = [];
+      page = 0;
+      renderPage();
       setUnread(result?.unread ?? 0);
       ok('Notifications cleared', '');
     }
 
-    /** Replaces the whole grid — ONLY the initial read and a manual Refresh use this. */
-    function resetList(notifications) {
-      known.clear();
-      cards.clear();
 
-      if (!notifications.length) {
-        updateCount();
-        showEmpty();
-        return;
-      }
-
-      listHost.replaceChildren(...notifications.map((notification) => addCard(notification)));
-      updateCount();
+    /** Where an arriving notification belongs in the newest-first dataset. */
+    function insertionIndex(notification) {
+      const at = String(notification.at ?? '');
+      const receivedAt = String(notification.receivedAt ?? '');
+      const index = items.findIndex((existing) => {
+        const existingAt = String(existing.at ?? '');
+        const existingReceived = String(existing.receivedAt ?? '');
+        return at > existingAt || (at === existingAt && receivedAt >= existingReceived);
+      });
+      return index < 0 ? items.length : index;
     }
 
     /**
-     * Inserts ONE notification at its newest-first position, keeping every existing node.
-     * A duplicate id is a no-op (the sound was already handled by the global center).
+     * Inserts ONE notification at its newest-first position and patches the grid IN PLACE.
+     *
+     * The node is placed where the dataset says it belongs on the CURRENT page; if the page was full,
+     * the card that fell off its end is removed. When the arrival belongs to another page, nothing
+     * visible changes and only the pager/count move. A duplicate id is a no-op (the sound was already
+     * handled by the global center).
      */
     function insertCard(notification) {
-      if (!notification?.id || known.has(notification.id)) return false;
+      if (!notification?.id) return false;
+      if (items.some((entry) => entry.id === notification.id)) return false;
 
-      const node = addCard(notification);
-
-      // An empty state is not a card: clear it before the first card is inserted.
-      if (!listHost.querySelector('.notification-card')) listHost.replaceChildren();
-
-      const at = String(notification.at ?? '');
-      const receivedAt = String(notification.receivedAt ?? '');
-
-      const target = [...listHost.children].find((existing) => {
-        if (!existing.classList || !existing.classList.contains('notification-card')) return false;
-        const existingAt = existing.dataset?.at ?? '';
-        const existingReceived = existing.dataset?.receivedAt ?? '';
-        return at > existingAt || (at === existingAt && receivedAt >= existingReceived);
-      });
-
-      if (target) listHost.insertBefore(node, target);
-      else listHost.append(node);
-
+      const index = insertionIndex(notification);
+      items.splice(index, 0, notification);
       updateCount();
+
+      const offset = index - page * PAGE_SIZE;
+      if (Math.floor(index / PAGE_SIZE) !== page || offset < 0) {
+        // The arrival lands on another page: the visible window has shifted, so it is repainted
+        // truthfully (the same dataset, the same page index — nothing is lost or double-counted).
+        renderPage();
+        return true;
+      }
+
+      const previous = [...listHost.querySelectorAll('.notification-card')];
+      // A loading/error/empty state is not a card list: the first card replaces it.
+      const stateShown = listHost.children.length > previous.length;
+
+      if (stateShown) {
+        listHost.replaceChildren();
+        cards.clear();
+      }
+
+      const node = cardOf(notification);
+      cards.set(notification.id, node);
+
+      if (stateShown || offset >= previous.length) listHost.append(node);
+      else listHost.insertBefore(node, previous[offset]);
+
+      // The card that no longer fits on this page is not drawn; it is on the next one.
+      if (previous.length >= PAGE_SIZE) {
+        const fallen = previous[PAGE_SIZE - 1];
+        fallen.remove();
+        cards.delete(fallen.dataset?.id);
+      }
+
+      renderPager();
       return true;
     }
 
-    /** Adds whatever the server holds that this page has not shown — SILENTLY. */
+    /** Adds whatever the server holds that this page has not shown — SILENTLY, in one repaint. */
     function merge(notifications) {
-      for (const notification of notifications) insertCard(notification);
+      let changed = false;
+      for (const notification of notifications) {
+        if (!notification?.id) continue;
+        if (items.some((entry) => entry.id === notification.id)) continue;
+        items.splice(insertionIndex(notification), 0, notification);
+        changed = true;
+      }
+      if (changed) renderPage();
+      return changed;
     }
 
+    let initialised = false;
+    let syncing = false;
+    const pending = [];
+
+
     /**
-     * Reads the inbox. `initial` replaces the grid; every other call only merges. The global
+     * Reads the inbox. `initial` replaces the dataset; every other call only merges. The global
      * center owns the unread count; this page marks what it displays read.
      */
     async function sync({ initial = false } = {}) {
@@ -285,11 +390,13 @@ export default {
 
       if (initial) {
         syncing = true;
-        // The loading/error state is not a card list: forget the nodes it replaces, so a
-        // failed Refresh cannot leave stale ids (or a stale count) in memory.
-        known.clear();
+        // The loading/error state is not a card list: forget the page's nodes so a failed Refresh
+        // cannot leave stale ids (or a stale count) in memory.
         cards.clear();
+        items = [];
+        page = 0;
         updateCount();
+        pagerHost.replaceChildren();
         listHost.replaceChildren(loadingState('Reading the notification inbox\u2026'));
       }
 
@@ -314,17 +421,13 @@ export default {
         if (initial) {
           syncing = false;
           initialised = true;
-          // A live notification that arrived during the read is inserted AFTER the reset,
-          // so a Refresh can never wipe a card that was just received.
+          // A live notification that arrived during the read is inserted AFTER the reset, so a
+          // Refresh can never wipe a card that was just received.
           for (const notification of pending.splice(0)) insertCard(notification);
-          if (cards.size > 0) void markRead();
+          if (items.length > 0) void markRead();
         }
       }
     }
-
-    let initialised = false;
-    let syncing = false;
-    const pending = [];
 
     // The center plays the sound and moves the count. This page only inserts the one card.
     const unsubscribe = subscribe(({ notification, reconnected }) => {
@@ -359,7 +462,7 @@ export default {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    // The visual 24-hour window: remove only the cards that have expired, never rebuild.
+    // The visual 24-hour window: drop only the entries that have expired, then repaint the page.
     const expiryTimer = setInterval(() => {
       if (!listHost.isConnected) {
         clearInterval(expiryTimer);
@@ -369,20 +472,14 @@ export default {
       }
 
       const now = Date.now();
-      let removed = false;
+      const kept = items.filter((entry) => {
+        const expiresAt = Date.parse(entry.expiresAt ?? '');
+        return !Number.isFinite(expiresAt) || expiresAt > now;
+      });
 
-      for (const [id, node] of cards) {
-        const expiresAt = Date.parse(node.dataset?.expiresAt ?? '');
-        if (!Number.isFinite(expiresAt) || expiresAt > now) continue;
-        node.remove();
-        cards.delete(id);
-        known.delete(id);
-        removed = true;
-      }
-
-      if (!removed) return;
-      updateCount();
-      if (cards.size === 0) showEmpty();
+      if (kept.length === items.length) return;
+      items = kept;
+      renderPage();
       void refreshUnread();
     }, 60 * 1000);
 

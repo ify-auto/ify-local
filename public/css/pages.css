@@ -2056,3 +2056,296 @@
   }
 }
 
+
+/* ------------------------------------------------------------------ telegram
+   The Telegram tab is four panels on the page grid plus one full-width history panel. These two
+   rules state only what the shared components do not: a form's fields stack on the page grid, and
+   the event roster is a list of shared selectable rows with a hairline rhythm. */
+
+.telegram-form {
+  display: grid;
+  gap: var(--field-gap);
+}
+
+.telegram-events {
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* ---- Telegram management and the setup wizard ------------------------------------------------ */
+
+.telegram-profile {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.telegram-profile-photo {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+  border-radius: var(--radius-lg);
+  border: var(--border-width) solid var(--border-subtle);
+  object-fit: cover;
+  background: var(--surface-2, transparent);
+}
+
+.telegram-profile-identity {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.telegram-profile-name {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.telegram-profile-username {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.telegram-profile-description {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.telegram-wizard {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wizard-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wizard-step.is-current {
+  border-color: var(--accent, var(--waypoint-teal));
+  color: var(--text-strong);
+}
+
+.wizard-step.is-done {
+  color: var(--text-subtle);
+}
+
+.wizard-step-number {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-circle);
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+  font-size: var(--text-3xs);
+}
+
+.wizard-step.is-current .wizard-step-number {
+  background: var(--accent, var(--waypoint-teal));
+  color: var(--text-inverse);
+}
+
+.wizard-section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.wizard-loading,
+.wizard-waiting,
+.wizard-connected {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.wizard-connected {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.wizard-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.wizard-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.wizard-username {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2, transparent);
+}
+
+.wizard-username-value {
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.wizard-link {
+  justify-self: start;
+  text-decoration: none;
+}
+
+.wizard-playbook {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.wizard-terms {
+  margin: 0;
+}
+
+.wizard-token-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.wizard-token-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wizard-checklist {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.wizard-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.wizard-check-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: var(--radius-circle);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--text-muted) 16%, transparent);
+}
+
+.wizard-check.is-done .wizard-check-icon {
+  background: color-mix(in srgb, var(--success, #2f9e6b) 22%, transparent);
+  color: var(--text-strong);
+}
+
+.wizard-check.is-failed .wizard-check-icon {
+  background: color-mix(in srgb, var(--danger, #c2453d) 24%, transparent);
+  color: var(--text-strong);
+}
+
+.wizard-check.is-running .wizard-check-icon {
+  background: transparent;
+}
+
+.wizard-check-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.wizard-check-label {
+  font-size: var(--text-sm);
+  color: var(--text-strong);
+}
+
+.wizard-check-detail {
+  font-size: var(--text-2xs);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.wizard-bot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.wizard-bot-photo {
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+  border-radius: var(--radius-lg);
+  border: var(--border-width) solid var(--border-subtle);
+  object-fit: cover;
+}
+
+.wizard-bot-identity {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.wizard-bot-name {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.wizard-bot-username {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.wizard-message {
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2, transparent);
+  color: var(--text);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+

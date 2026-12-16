@@ -466,7 +466,7 @@ this file alone". A component reads a token; it never invents a hex, a radius or
 | **Sessions** | what is running, and what can it do? | one tab strip over one paginated gallery (+ a compact group card) | **New session**, Start, Stop, Delete, Proxy, Manage, Open | `/api/sessions`, session stream |
 | **Proxies** | what egress may a session use? | **the composer** (format + textarea) · **the rack** (one slot per stored proxy · four counts · the schemes present · the shared pager, three rows a page) · **the register** (one row per proxy, 6 per page) | **Paste a new pool** (to the composer), **Replace proxy pool**, Details, Remove, **Remove all** | `/api/proxies` |
 | **Payload** | is the automation component installed, current and safe to run? | **restricted**: one panel — the seal (condition · version · integrity · last update) over the update band (four real stages, or availability + the one action). No inventory, no scripts, no manifest, no download | **Install component / Update to x.y.z / Check for updates** | `GET /api/payloads` (curated), `POST /api/payloads/refresh`; see `payload-page-contract.md` |
-| **Notifications** | what did the main server say? | Inbox panel of card-shell cards, newest first | **Remove**, view `data` in a wide dialog | notifications API + stream |
+| **Notifications** | what did the main server say, and where else may this client alert me? | **two tabs**: Notifications (the inbox: card-shell cards, newest first, the shared pager) · Telegram (Bot Configuration · Connection Status · Event Subscriptions · Notification Status, and the paginated Delivery Activity ledger below) | Inbox: **Refresh**, **Remove**, view `data`, **Clear notifications**. Telegram: **Save configuration**, **Test connection**, **Enable/Disable**, **Save subscriptions** | notifications API + stream; `/api/telegram`, `/api/telegram/test`, `/api/telegram/events`, `/api/telegram/deliveries` |
 
 Page-level rules that hold across all seven:
 
@@ -560,6 +560,9 @@ A change that breaks any of these breaks the contract, whatever it looks like:
 | Seven routes, route order, a page module per route, no `innerHTML` outside `icon.js`, no `alert`/`confirm`, every `/api/…` path is a registered route | `test/unit/frontend.test.js` |
 | The shell in real Chrome: no Refresh in the top bar, the sidebar footer names the **local** address, the Dashboard's mailbox card, Account's exactly-two tabs, **no timer started by rendering** | `test/integration/cpanel-shell.test.js` |
 | Account = two tabs, Status first, the section titles, no secret rendered | `test/unit/account-page.test.js` |
+| Notifications → Telegram: exactly two tabs, shared pagination, the inbox unchanged | `test/unit/telegram-page.test.js` |
+| First-time Telegram setup: username (8 digits), BotFather link, token proof, sealed storage, per-step branding retry, private Start capture, final test, no token in browser storage | `test/unit/telegram-onboarding.test.js` |
+| The seven-screen wizard in real Chrome: auto-open without a bot, invalid token refused, branding failure retried alone, deep link, Start, Connected | `test/integration/telegram-onboarding.test.js` |
 | The Account page's composition (dossier rail, ledger, capacity band, shared select rows, shared motion, no raw button/checkbox) | `test/unit/account-page.test.js` §[7] |
 | The shared motion utilities: stagger, one-shot flash, one exit, reduced motion | `test/unit/motion.test.js` |
 | Card shell = HEADER → BADGES → BODY → PROGRESS → FOOTER; columns × two rows; no polling; one stylesheet loaded last | `test/unit/card-shell.test.js`, `test/integration/card-shell.test.js` |
@@ -567,6 +570,7 @@ A change that breaks any of these breaks the contract, whatever it looks like:
 | Dialog rows/footer/close, and the "no rows" case | `test/unit/status-dialog.test.js` |
 | Sounds: five logical names, `play()` reports refusal as a value, `prime()` silent and idempotent | `test/unit/audio.test.js` |
 | Status behaviour: one entry per id, 24h expiry, unread/removal/clearing, one announcement per first save | `test/unit/notifications.test.js`, `test/integration/notifications-page.test.js` |
+| The Notifications page's two tabs, the shared pagination both use, and the Telegram configuration/selection/delivery path | `test/unit/telegram.test.js`, `test/unit/telegram-page.test.js`, `test/integration/notifications-telegram.test.js` |
 | Proxies: every advertised format parses as labelled, the selected format is the only interpretation, a submission replaces the pool, and there is no probe/test action | `test/unit/proxy-paste.test.js`, `test/unit/proxy-import.test.js` |
 
 **Changing the contract means changing the module *and* its test together.** A page that needs a new
