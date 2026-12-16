@@ -116,6 +116,8 @@ export const SUITES = Object.freeze([
   { name: 'unit/mail', file: 'unit/mail.test.js', group: 'unit' },
   { name: 'unit/frontend', file: 'unit/frontend.test.js', group: 'unit' },
   { name: 'unit/security', file: 'unit/security.test.js', group: 'unit' },
+  // THE RUNTIME'S OWN IDENTITY: `package.json`'s version (the manifest engine version), read not written.
+  { name: 'unit/version', file: 'unit/version.test.js', group: 'unit' },
   { name: 'unit/upstream-socket', file: 'unit/upstream-socket.test.js', group: 'unit' },
   { name: 'unit/notifications', file: 'unit/notifications.test.js', group: 'unit' },
   // THE TELEGRAM CHANNEL: configuration, sealed token, manifest events, selection, dedup and retries.

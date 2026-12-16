@@ -10,6 +10,7 @@
 import { createApplication } from './app.js';
 import { createLocalServer } from './server.js';
 import { createLogger } from './log.js';
+import { SERVICE_NAME, SERVICE_VERSION } from './version.js';
 import { DEFAULT_MAIN_URL } from './config/main-server.js';
 import { databaseFile, dataDir, payloadDir } from './paths.js';
 
@@ -30,8 +31,10 @@ const application = createApplication({ log: createLogger('app') });
 const server = createLocalServer({ app: application, port });
 
 const listener = server.listen(port, host, () => {
-  log.info('listening', { host, port });
-  console.log(`\n  ify-local is running at http://${host}:${port}`);
+  // THE BANNER NAMES THE PACKAGE THIS PROCESS IS, version included: it is the same value `/api/status`
+  // publishes, so the console and the panel can never disagree about what is running.
+  log.info('listening', { host, port, version: SERVICE_VERSION });
+  console.log(`\n  ${SERVICE_NAME} ${SERVICE_VERSION} is running at http://${host}:${port}`);
   console.log(`  main server: ${application.mainServer().url} (${application.mainServer().source})`);
   console.log(`  data:        ${dataDir}`);
   console.log(`  database:    ${databaseFile}`);

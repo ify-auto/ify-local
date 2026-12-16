@@ -27,6 +27,7 @@ import express from 'express';
 import { LocalError, errorBody } from './errors.js';
 import { mediaDir, publicDir } from './paths.js';
 import { createLogger } from './log.js';
+import { SERVICE_NAME, SERVICE_VERSION } from './version.js';
 import { isMediaFile } from './media/audio.js';
 import { DEFAULT_INCLUDE_PROXY, DEFAULT_MODE } from './session/manager.js';
 
@@ -330,8 +331,11 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
       const agency = app.agency.oauth();
       res.json({
         ok: true,
-        service: 'ify-local',
-        version: '2.0.0',
+        // THE PROCESS'S OWN IDENTITY, read from `local/package.json` (`src/version.js`) and never a literal:
+        // the version is the manifest ENGINE version a payload declares, so every surface that shows it is
+        // showing the package this process actually is.
+        service: SERVICE_NAME,
+        version: SERVICE_VERSION,
         time: new Date().toISOString(),
         // THE LOCAL ADDRESS, read from the request this panel was served on — never a literal host or port,
         // and never the main server's. The sidebar footer names the process an operator is looking at.

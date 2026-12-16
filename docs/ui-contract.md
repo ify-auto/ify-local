@@ -98,6 +98,9 @@ The rules that make the gate real:
   count).
 - **Sidebar footer** states what the local process *is*: `Local runtime`, `<service> · <version>` and the
   **local** base URL. It never shows the main server's address — that named the wrong process.
+  `<service>` and `<version>` come from `/api/status`, which reads `local/package.json` once
+  (`src/version.js`): the version **is** the manifest ENGINE version a payload declares, so no surface
+  writes one of its own.
 - **Content** (`#view`) is the only scroller, starts at the top on every navigation, and is
   `aria-live="polite"` so a page swap is announced.
 - **Toasts** and **`#modal-root`** live outside the shell layout. The layer scale is fixed

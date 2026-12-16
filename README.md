@@ -52,6 +52,9 @@ npm start
 Then open <http://127.0.0.1:4319> (or the `LOCAL_PORT` you chose). Leave the window open while you work —
 sessions and the browsers they launched stop when the server does. `Ctrl+C` stops it.
 
+The runtime's version in the top bar, the sidebar footer and the Dashboard is the one in
+`package.json` — the manifest **engine** version — read from that file, never written into the panel.
+
 ## Sign in
 
 The first screen asks for your **BLS access key**. It is checked against the IFY main server, then stored
