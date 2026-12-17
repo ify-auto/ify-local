@@ -2941,7 +2941,23 @@ export class SessionManager {
     const group = this.groupStatus(key);
     if (!group) return refusal('unknown_group', 'that session group does not exist', { groupId: key });
 
-    const chosen = this.#completedChildOf(group);
+    const chosen0 = this.#completedChildOf(group);
+    /**
+     * WHEN NO MEMBER COMPLETED, THE MEMBER THAT CREATED AN ACTIVE APPOINTMENT IS THE ONE TO SHOW.
+     *
+     * A group can hold a confirmed appointment and still have no "completed" child (the run stops at BOOK, or a later
+     * step failed). `Open` must still show the member that made the appointment — the one that actually holds the live
+     * session the operator needs — rather than refuse. The appointment-successful reference is the source of truth for
+     * "who booked"; a member that never created an appointment is still never chosen.
+     */
+    let chosen = chosen0;
+    if (chosen.ok !== true) {
+      const reference = group.success?.current ?? null;
+      const fallback = reference
+        ? (group.children ?? []).find((entry) => entry.id === reference.sessionId) ?? null
+        : null;
+      if (fallback) chosen = { ok: true, child: fallback, source: 'successful-session' };
+    }
     if (chosen.ok !== true) {
       return refusal(chosen.error, chosen.message, { groupId: key, children: (group.children ?? []).length });
     }
@@ -3080,18 +3096,18 @@ export class SessionManager {
 
     const session = this.get(chosen.sessionId);
     /**
-     * A FINISHED BROWSER MAY BE SHOWN EXACTLY LIKE `Open` SHOWS IT. A session that is still working is NOT swapped:
-     * replacing the process under a running payload would interrupt the very work that produced the appointment, and
-     * the operator only asked to see the session. A session this process does not hold has no browser to show at all.
+     * THE MEMBER IS SHOWN WHEN IT COMPLETED ITS WORKFLOW, OR WHEN IT IS A LIVE APPOINTMENT-CREATING MEMBER.
+     *
+     * `reveal()` focuses a browser that is already open and only hands off the same profile when it is closed, so the
+     * member's LIVE session (cookies, authentication, page) is reused — no new session, no re-login. A member with no
+     * browser this process holds, or one that neither completed nor has a live browser, still answers its card instead.
      */
-    if (!session || child.completed !== true) {
-      const reason = !session ? 'session_not_loaded' : session.isOpen !== true ? 'session_not_open' : 'session_running';
+    if (!session || (child.completed !== true && session.isOpen !== true)) {
+      const reason = !session ? 'session_not_loaded' : 'session_not_open';
       const message =
         reason === 'session_not_loaded'
           ? 'the successful session is not loaded in this process; its card is opened from the group'
-          : reason === 'session_not_open'
-            ? 'the successful session has no open browser right now; its card is opened from the group'
-            : 'the successful session is still running, so its card is opened instead of its browser';
+          : 'the successful session has no open browser right now; its card is opened from the group';
       return {
         ...base,
         ok: true,
