@@ -677,6 +677,10 @@ through, and the local server keeps it as its own record (`src/session/appointme
 - **Updated in place.** The value rides the `session.progress` frame (`appointment` beside `progress`),
   and the cards re-fill that one cell — the field list is rebuilt only when the row appears or
   disappears, so a copy control and a focused button survive a rotation.
+- **A success is a success in either form.** The payload may name the egress by id (`PRX-…`) or by its
+  address (`scheme://user:pass@host:port`, from an older or third-party payload). Both are stored with
+  `hasSuccess: true` and BOTH qualify the aggregate's headline — requiring an id dropped the address form,
+  which is what made a main session print `not reported` for an appointment that really existed.
 - **Nothing is invented.** A session with no confirmed booking answers `no_appointment_proxy` (409) and
   shows `not reported` (parent card) or no row at all (session card).
 
@@ -701,6 +705,35 @@ its `starting` checkpoint a moment later is caught too. Any start asked for in t
 (`group_stopping`), so nothing comes up behind the operator's "not now". The panel implements the same rule on
 its side (a Stop supersedes an in-flight Start), because a browser that outlives the click is exactly what an
 operator reads as "the stop did nothing".
+
+### The successful member session (the application step's own record)
+
+`Open` shows a *completed* child's browser. The main card also answers a different, narrower question:
+**which member session actually completed the application step and created the authenticated account's
+appointment, through which egress, and when.** It is a fact about an ACCOUNT, so it is kept per account:
+
+- **Written when it happens.** The member's own appointment record (above) is the source; the registry
+  writes the reference onto the parent the moment a success is established (`store.recordGroupSuccess`,
+  migration 24, `session_groups.success_by_profile`, keyed by `session/appointment.js#successKeyOf` —
+  the account's address, else its profile). It is re-written for every child when the main session reaches
+  its final target, so it is complete even if a notification raced the completion.
+- **Exposed as `groupStatus(id).success`** — `{ current, byProfile, sessionId }` — plus the flat
+  `successSessionId` / `successfulSession`. The aggregate (derived from the children) fills in what is
+  live; the persisted map keeps a profile whose member row is no longer loaded. `current` follows the
+  appointment the card headlines: the aggregate's current success, else the persisted primary, else the
+  most recent success. It is never "the last active member", "the most recently updated one" or "the first
+  available one" — a session that did not complete a successful application is not a candidate.
+- **Preserved per account.** A later success through another egress moves THAT account's entry; a failed
+  attempt or a rotation moves nothing; two profiles never overwrite each other.
+- **Opened by name.** `GET /api/session-groups/:id/successful-session` answers the reference;
+  `POST /api/session-groups/:id/successful-session/open` (`{ sessionId? }`) opens it — the same controlled
+  handoff `Open` performs when the member's workflow finished and its browser is up, otherwise the answer
+  carries `revealed: false` and the panel opens that member's card in Manage (`focusSessionId`), with the
+  card marked `.is-focus`. A named session that is not one of the successes is refused
+  (`not_successful_session`), never resolved to another.
+- **The card states it.** The `Appointment proxy` cell prints the masked egress, its Copy control, the
+  successful MEMBER (`Session: …` with `Open successful session`), the account and the last successful use
+  — or an honest pending/unavailable state. `not reported` appears only when nothing is known.
 
 ### What the panel refuses to pretend
 

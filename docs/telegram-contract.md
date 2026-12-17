@@ -16,11 +16,17 @@ creates an inbox entry.
 1. The **active manifest** declares its events (`schema.events`), each `{ type, delivery, description? }`.
 2. A payload emits one through `IFY.event.send(...)`.
 3. `browser/bridge.js` receives it and hands it to the dispatcher (the existing path).
-4. After the dispatch answer exists, the bridge calls `telegram.noteEvent(event, context)` — not awaited,
-   wrapped in a try/catch. A delivery problem cannot change the event's outcome.
-5. `noteEvent` checks, in order: enabled · token readable · a type is named · the **current** manifest
-   declares it · the type is **selected** · the emission was not already claimed.
+4. The bridge then offers the event to `telegram.noteEvent(event, context)` — not awaited, wrapped in a
+   try/catch. A delivery problem cannot change the event's outcome.
+5. `noteEvent` checks, in order: **origin** · enabled · token readable · a type is named · the **current**
+   manifest declares it · the type is **selected** · the emission was not already claimed.
 6. A claimed event is delivered in the background, and the ledger records `pending` → `sent`/`failed`.
+
+**THE ALERT DOES NOT WAIT FOR THE MAIN SERVER.** `slots` and `book` are declared `delivery: "server"`, so
+their dispatch answer is the *main server's*. The bridge therefore decides eligibility from what it knows
+locally — this session emitted the event, and the ACTIVE manifest declares its type — rather than from the
+forwarding result. A local booking produces an alert even when the main server is offline, unconfigured or
+refusing: the Telegram channel is a local alert system, and the remote leg is not its transport.
 
 ## Isolation
 
@@ -28,6 +34,19 @@ There is **no route, socket or queue** that accepts an event from another proces
 reach `noteEvent` through a live session's content bridge, so another local server instance's events do
 not exist in this process. The type is then re-checked against the current manifest, so a stale payload's
 event (a type a new manifest no longer declares) is refused before anything is queued.
+
+**The origin is verified, not assumed.** The bridge is closure-bound to one session and states
+`origin: 'local-session'` in the context it hands over; an event whose context says `remote` /
+`main-server` is rejected by name (`remote_origin`), and a stated local origin is checked against the
+sessions this process owns — live, or a row in this installation's database (`not_local` otherwise). A
+remote notification (the inbox) never reaches `noteEvent` at all: the two channels share no code path.
+
+## Selection survives a manifest update
+
+A payload update replaces the event vocabulary. Selections for types the new manifest still declares are
+kept; types it does not declare are moved to the configuration's `retired` list instead of being thrown
+away, and are restored (still selected) if a later manifest declares them again. Newly declared events
+arrive unselected. A payload that is not ready changes nothing — "unknown" is not "removed".
 
 ## Configuration
 
@@ -52,6 +71,7 @@ may never have seen it.
 | `PUT /api/telegram/events` | save the selected types (an unknown type is refused by name) |
 | `POST /api/telegram/test` | send a real test message; success only when Telegram confirms it |
 | `GET /api/telegram/deliveries` | the ledger, newest first (no message text, no token) |
+| `GET /api/telegram/diagnostics` | why each event was or was not sent (receipt, refusal, skip reason, queue, delivery, failure) — no message text, token or chat id |
 | `GET /api/telegram/onboarding` | the public setup document: state, screen, suggestion, bot, steps, branding, chat, error |
 | `POST /api/telegram/onboarding/start` | start or resume setup; generates `ify_########_bot` unless it exists (`{ regenerate: true }` for a new number) |
 | `POST /api/telegram/onboarding/step` | persist the open screen (`{ screen: 1…7 }`); prerequisites are enforced |

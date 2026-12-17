@@ -675,6 +675,28 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
   });
 
   /**
+   * WHY AN ALERT WAS, OR WAS NOT, SENT — the decision trail for events this local server received.
+   *
+   * A delivery failure is already visible in the ledger above; this answers the other half of the question, which is
+   * usually "nothing arrived": the event was rejected because it came from the remote server, was not declared by
+   * the active payload, was not selected, Telegram was disabled, or the configuration was missing. Nothing sensitive
+   * is in it: a type, a session id, a decision code and a time.
+   */
+  server.get('/api/telegram/diagnostics', (req, res, next) => {
+    try {
+      const limit = Number(req.query?.limit);
+      const options = Number.isInteger(limit) && limit > 0 ? { limit } : {};
+      res.json({
+        ok: true,
+        diagnostics: app.telegram.diagnostics(options),
+        deliveries: app.telegram.deliveries({ limit: 20 })
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
    * THE GUIDED SETUP ROUTES — first-time onboarding, kept apart from delivery configuration.
    *
    * Every answer carries the PUBLIC onboarding document (never a token): the page can repaint the
@@ -1179,6 +1201,48 @@ export function createLocalServer({ app, port = 4319, log = createLogger('api') 
         return res.status(result.error === 'unknown_group' ? 404 : 409).json(result);
       }
       return res.json({ ok: true, result, status: app.sessions.status() });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /**
+   * THE MEMBER SESSION THAT COMPLETED THE APPLICATION STEP — read, and opened.
+   *
+   * WHAT THIS ANSWERS, AND WHY IT IS NOT `open`. `Open` shows a COMPLETED child's browser and resolves the child from
+   * completion history. This answers the different question the main card asks: WHICH member session actually
+   * created the authenticated account's appointment, through which egress, and when. That reference is kept per
+   * account, is written the moment the booking was confirmed, and outlives the main session's final target — so the
+   * operator can open that exact session (never "the last active one") after the group is over or the process
+   * restarted.
+   *
+   * `GET` answers the reference(s) without touching anything. `POST .../open` additionally shows that member's
+   * browser when this process holds it and its workflow finished (the same controlled handoff `Open` performs), and
+   * otherwise answers the reference with `revealed: false` — the panel opens that member's card instead. A named
+   * session that is not one of the successes is refused, never resolved to another.
+   */
+  server.get('/api/session-groups/:id/successful-session', (req, res, next) => {
+    try {
+      const group = app.sessions.group(req.params.id);
+      if (!group) {
+        return res.status(404).json({ ok: false, error: 'unknown_group', message: 'that session group does not exist' });
+      }
+      const success = group.success ?? { current: null, byProfile: [], sessionId: null };
+      return res.json({ ok: true, groupId: group.id, success, session: success.current ?? null });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  server.post('/api/session-groups/:id/successful-session/open', async (req, res, next) => {
+    try {
+      const wanted = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : null;
+      const result = await app.sessions.openSuccessful(req.params.id, { sessionId: wanted });
+      if (result.ok !== true) {
+        const status = result.error === 'unknown_group' ? 404 : 409;
+        return res.status(status).json(result);
+      }
+      return res.json({ ok: true, result, group: result.group ?? null, status: app.sessions.status() });
     } catch (error) {
       next(error);
     }

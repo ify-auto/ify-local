@@ -327,16 +327,18 @@ const served = (data) => ({ ok: true, data: data === undefined ? null : data });
     const type = isText(payload.type) ? payload.type.trim() : '';
     if (!type) return refused('type_required', 'an event needs a type');
 
+    const event = {
+      type,
+      name: isText(payload.name) ? payload.name.trim() : null,
+      data: isPlainObject(payload.data) ? payload.data : {},
+      sessionId,
+      executionId: context.executionId,
+      url: context.url,
+      pageId: context.pageId
+    };
+
     const result = await events.dispatch(
-      {
-        type,
-        name: isText(payload.name) ? payload.name.trim() : null,
-        data: isPlainObject(payload.data) ? payload.data : {},
-        sessionId,
-        executionId: context.executionId,
-        url: context.url,
-        pageId: context.pageId
-      },
+      event,
       // THE FRAME TRAVELS WITH THE EVENT. The dispatcher hands this context to the forward path, which
       // authorizes with the shared rule — and that rule decides on the SENDER's tab and frame. Without
       // them a forwarded event is refused with "the request has no tab context" before the main server
@@ -352,26 +354,48 @@ const served = (data) => ({ ok: true, data: data === undefined ? null : data });
       }
     );
 
-    if (result?.ok === true) {
-      /**
-       * THE TELEGRAM CHANNEL, fed by THIS local instance's own accepted event.
-       *
-       * It is reported AFTER the dispatcher answered, it is not awaited, and it cannot throw into this
-       * request: an alert is an additional side effect, never part of the event's outcome. `noteEvent`
-       * re-checks the event type against the active manifest and the operator's selection, so an
-       * unselected event (or one a new manifest no longer declares) produces nothing.
-       */
+    /**
+     * THE TELEGRAM CHANNEL, fed by THIS local instance's own accepted event — INDEPENDENTLY OF THE REMOTE LEG.
+     *
+     * THE BUG THIS FIXES. `slots` and `book` are declared `delivery: "server"`, and their dispatch answers with the
+     * MAIN SERVER's result. Caution said "only alert when the dispatch said ok" — so with no reachable main server
+     * (offline, unconfigured, authorization lost) the two events an operator actually wants an alert for were
+     * refused and NOTHING was ever sent, even though the booking had just happened on this machine. That made the
+     * alert channel depend on the remote server, which it must never do.
+     *
+     * WHAT QUALIFIES AN EVENT NOW: it was emitted by a session THIS process runs (the bridge is closure-bound to it),
+     * and its type is declared by the ACTIVE payload manifest. That is the local origin and the local contract, and
+     * it is checked HERE — not by the remote answer. `noteEvent` then applies the operator's selection, the
+     * duplicate guard and the delivery rules, and it never throws into this request.
+     *
+     * AN EVENT THE LOCAL CONTRACT DOES NOT DECLARE IS STILL NOT AN ALERT: a stale document, a foreign name or a
+     * rejected frame produces no message, exactly as before.
+     */
+    const declaredLocally =
+      typeof events.declares === 'function' ? events.declares(type) === true : result?.ok === true;
+    if (declaredLocally) {
       try {
         telegram?.noteEvent?.(
           {
             type,
-            name: isText(payload.name) ? payload.name.trim() : null,
-            data: isPlainObject(payload.data) ? payload.data : {},
+            name: event.name,
+            data: event.data,
             sessionId,
             executionId: context.executionId,
             at: iso()
           },
-          { url: context.url, pageId: context.pageId, sessionId, executionId: context.executionId }
+          {
+            url: context.url,
+            pageId: context.pageId,
+            sessionId,
+            executionId: context.executionId,
+            /**
+             * THE ORIGIN IS STATED BY THE SERVER, NOT BY THE PAYLOAD. Only the content bridge can say this, because
+             * only it knows which session the document belongs to; a frame that claimed it would still have to name
+             * a session this process owns for the alert to be allowed.
+             */
+            origin: 'local-session'
+          }
         );
       } catch (error) {
         log.problem('telegram', {
@@ -379,8 +403,9 @@ const served = (data) => ({ ok: true, data: data === undefined ? null : data });
           message: String(error?.message ?? error).slice(0, 160)
         });
       }
-      return served(result);
     }
+
+    if (result?.ok === true) return served(result);
     return refused(result?.error ?? 'not_delivered', result?.message ?? 'the event was not accepted');
   }
 

@@ -80,6 +80,9 @@ export const SUITES = Object.freeze([
   { name: 'unit/session-progress', file: 'unit/session-progress.test.js', group: 'unit' },
   // THE APPOINTMENT PROXY: the egress that actually created the account's appointment, per account.
   { name: 'unit/session-appointment', file: 'unit/session-appointment.test.js', group: 'unit' },
+  // THE SUCCESSFUL MEMBER SESSION: which child completed the application step, kept after the final target — and the
+  // local-only Telegram alert that no longer waits for the remote main server.
+  { name: 'unit/session-success', file: 'unit/session-success.test.js', group: 'unit' },
 
   { name: 'unit/progress-group', file: 'unit/progress-group.test.js', group: 'unit' },
   { name: 'unit/events-dispatch', file: 'unit/events-dispatch.test.js', group: 'unit' },

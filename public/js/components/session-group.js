@@ -339,6 +339,9 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
    *
    * WHAT IT SHOWS, and in which order of authority:
    *
+   *   0. `group.success.current` — the SUCCESSFUL MEMBER SESSION the server kept for this main session (the exact
+   *      member that completed the application step, its account, its egress and when it was confirmed). The same
+   *      value as (1), plus the session reference the card opens;
    *   1. `group.appointments.current` — the SERVER's per-account answer (a running member's success, else the group's
    *      own profile, else the most recent): the masked proxy, its Copy control, when it was last used successfully
    *      and WHICH ACCOUNT it belongs to. This is the entry an operator copies and acts on.
@@ -353,7 +356,16 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
    */
   function renderAppointments() {
     const appointments = view.group?.appointments ?? null;
-    const current = appointments?.current ?? null;
+    /**
+     * THE SERVER'S SUCCESSFUL-SESSION REFERENCE comes FIRST.
+     *
+     * `appointments.current` is the entry the headline describes; `success.current` adds what the card must also
+     * state and act on — WHICH member session completed the application step, its account and when it was last
+     * confirmed, preserved on the parent so it survives the group's completion. `appointments.current` remains the
+     * fallback for a payload whose report predates the reference.
+     */
+    const success = view.group?.success ?? null;
+    const current = success?.current ?? appointments?.current ?? null;
     const byProfile = Array.isArray(appointments?.byProfile) ? appointments.byProfile : [];
     const holders = [
       ...new Set(
@@ -368,12 +380,12 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
       ? byProfile.filter(
           (entry) =>
             entry.hasSuccess === true &&
-            entry.proxyId &&
-            !(entry.sessionId === current.sessionId && entry.proxyId === current.proxyId)
+            (entry.proxyId || entry.proxy) &&
+            !(entry.sessionId === current.sessionId && (entry.proxyId === current.proxyId || entry.proxy === current.proxy))
         )
       : [];
 
-    const stamp = JSON.stringify({ current, holders });
+    const stamp = JSON.stringify({ current, holders, sessionId: success?.sessionId ?? null });
     if (stamp === appointmentStamp) return;
     appointmentStamp = stamp;
 
@@ -402,7 +414,7 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
              * through which proxy id, and which appointment it produced.
              */
             title:
-              `the appointment of ${accountLabel(current.account)} was created through ${current.proxyId}` +
+              `the appointment of ${accountLabel(current.account)} was created through ${current.proxyId || current.proxy}` +
               (current.appointment?.id ? ` (appointment ${current.appointment.id})` : '')
           }),
           copy
@@ -412,6 +424,40 @@ export function sessionGroupCard({ group = null, children = [], handlers = {}, b
       if (current.usedAt) meta.push(`Last successful use: ${fmtTime(current.usedAt)}`);
       meta.push(`Account: ${accountLabel(current.account)}`);
       nodes.push(el('div', { class: 'session-appointment-meta', text: meta.join(' \u00b7 ') }));
+
+      /**
+       * THE MEMBER SESSION ITSELF — the reference the operator acts on.
+       *
+       * It is the session that COMPLETED THE APPLICATION STEP (the server's own record, keyed by account), not a
+       * session chosen by the page. The button opens exactly that one; the server refuses anything else by name, so
+       * a card can never open "some member" and call it the successful one.
+       */
+      const member = success?.current?.sessionId ? success.current : null;
+      const memberId = member?.sessionId ?? current.sessionId ?? null;
+      if (memberId) {
+        const openMember =
+          view.handlers.openSuccessfulSession
+            ? el('button', {
+                class: 'session-proxy-copy session-appointment-open',
+                type: 'button',
+                text: 'Open successful session',
+                title: 'open the member session that completed the application step and created this appointment',
+                onclick: () => view.handlers.openSuccessfulSession?.({ id: view.group?.id }, member ?? current)
+              })
+            : '';
+        nodes.push(
+          el(
+            'div',
+            { class: 'session-appointment-meta session-appointment-session' },
+            el('span', {
+              class: 'session-appointment-session-id',
+              text: `Session: ${member?.label || memberId}`,
+              title: memberId
+            }),
+            openMember
+          )
+        );
+      }
 
       if (others.length > 0) {
         nodes.push(

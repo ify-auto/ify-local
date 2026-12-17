@@ -770,6 +770,29 @@ export const migrations = [
       -- after the proxy record itself has been edited or removed; NO SNAPSHOT ever carries it unmasked.
       ALTER TABLE automation_sessions ADD COLUMN appointment TEXT;
     `
+  },
+  {
+    version: 24,
+    name: 'group-successful-session',
+    up: `
+      -- THE MEMBER SESSION THAT COMPLETED THE APPLICATION STEP, as the MAIN SESSION remembers it.
+      --
+      -- WHY IT IS PERSISTED ON THE PARENT. The member's own row already carries the appointment proxy record
+      -- (migration 23), and the parent aggregates its children on every read. But the identity of the successful
+      -- member must survive the things that make a child unreadable — the group reaching its final target, a member
+      -- whose row a later process has not loaded, a restart — and it must be stated PER AUTHENTICATED ACCOUNT,
+      -- because one main session may work several profiles and each keeps its own appointment. A derived-only
+      -- answer would lose the reference exactly when the operator needs it.
+      --
+      -- 'success_by_profile' is a JSON map keyed by the account (the address the payload authenticated as, else the
+      -- local profile, else the contract profile). Each value names the member session, its proxy id, the MASKED
+      -- proxy address, the appointment reference, the result word and the instant. NOTHING SECRET IS STORED HERE:
+      -- the exact egress string stays in the member's own appointment record, and the copy route reads it there.
+      ALTER TABLE session_groups ADD COLUMN success_session_id TEXT;
+      ALTER TABLE session_groups ADD COLUMN success_at TEXT
+        CHECK (success_at IS NULL OR datetime(success_at) IS NOT NULL);
+      ALTER TABLE session_groups ADD COLUMN success_by_profile TEXT;
+    `
   }
 ];
 

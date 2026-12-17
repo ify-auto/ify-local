@@ -397,6 +397,58 @@ const successInstant = (entry) => {
 
 
 /**
+ * THE ACCOUNT A SUCCESS BELONGS TO — the key a main session keeps ONE successful member session under.
+ *
+ * An appointment belongs to an authenticated ACCOUNT, and the payload names it (`appointmentAccount`), so the
+ * account's address is the first key. A payload that names no account is keyed by the profile the session ran as
+ * (`localProfileId`, then the contract `profileId`), and a session with neither falls back to the installation
+ * root. The order matters: two members of one main session working the SAME local profile but different accounts
+ * are two records, not one.
+ *
+ * The key is used by the group's persisted map (`session_groups.success_by_profile`), so it must be stable across a
+ * restart and across the live/stored shapes of the same record.
+ *
+ * @param {object} entry - an appointment view, or an aggregate entry
+ * @returns {string}
+ */
+export function successKeyOf(entry = {}) {
+  const account = isPlainObject(entry?.account) ? entry.account : {};
+  const email = typeof account.email === 'string' ? account.email.trim().toLowerCase() : '';
+  if (email) return email;
+  // The account a report carries also names the profile it was authenticated as, so a record with no address is
+  // keyed by the same profile the aggregate uses — never by "unknown".
+  const accountLocal = typeof account.localProfileId === 'string' ? account.localProfileId.trim() : '';
+  if (accountLocal) return accountLocal;
+  const accountProfile = typeof account.profileId === 'string' ? account.profileId.trim() : '';
+  if (accountProfile) return accountProfile;
+  const local = typeof entry?.localProfileId === 'string' ? entry.localProfileId.trim() : '';
+  if (local) return local;
+  const profile = typeof entry?.profileId === 'string' ? entry.profileId.trim() : '';
+  if (profile) return profile;
+  return 'installation-root';
+}
+
+/** One aggregate entry as the successful-session reference a main session exposes. */
+function successReference(entry, key) {
+  return {
+    key,
+    /** THE MEMBER SESSION that completed the application step — the only id a surface may act on. */
+    sessionId: entry.sessionId ?? null,
+    label: typeof entry.label === 'string' ? entry.label : '',
+    profileId: entry.profileId ?? null,
+    localProfileId: entry.localProfileId ?? null,
+    account: isPlainObject(entry.account) ? { ...entry.account } : null,
+    proxyId: entry.proxyId ?? null,
+    proxy: entry.proxy ?? null,
+    appointment: isPlainObject(entry.appointment) ? { ...entry.appointment } : null,
+    result: entry.result ?? null,
+    usedAt: entry.usedAt ?? null,
+    eventId: entry.eventId ?? null
+  };
+}
+
+
+/**
  * THE MAIN SESSION'S OWN ANSWER — one success PER AUTHENTICATED ACCOUNT, and which of them is current.
  *
  * WHY IT IS COMPUTED HERE. The card used to read the value out of whichever child happened to report last, so a
@@ -410,12 +462,19 @@ const successInstant = (entry) => {
  *      created for;
  *   3. otherwise the most recent success, which is the only one left to name.
  *
+ * A SUCCESS IS A SUCCESS WHATEVER FORM THE PROXY ARRIVED IN. The payload may name the egress by its record id
+ * (`PRX-…`) or, from an older or third-party payload, by its address (`scheme://user:pass@host:port`). Both were
+ * accepted by `mergeAppointment` and stored with `hasSuccess: true`; requiring an id here dropped the address form
+ * from the headline, so a main session whose member HAD created an appointment still printed "not reported". A
+ * success therefore qualifies when it names a proxy either way, and `proxyId` remains what the copy route and the
+ * id-specific readers use.
+ *
  * A member's own record is never borrowed by another: `byProfile` keeps one entry per child, each naming its own
  * account, proxy and appointment.
  *
  * @param {Array<object>} children - child snapshots (`session.status()` or a stored row)
  * @param {{localProfileId?: string|null}} [options]
- * @returns {{current: object|null, byProfile: object[], proxyIds: string[]}}
+ * @returns {{current: object|null, byProfile: object[], proxyIds: string[], successes: object[]}}
  */
 export function groupAppointments(children, { localProfileId = null } = {}) {
   const list = Array.isArray(children) ? children.filter((child) => isPlainObject(child)) : [];
@@ -428,6 +487,13 @@ export function groupAppointments(children, { localProfileId = null } = {}) {
     const attempt = isPlainObject(appointment.attempt) ? appointment.attempt : null;
     if (!hasSuccess && !attempt) continue;
 
+    /** A SUCCESS NAMES ITS PROXY — by id or by address. An empty claim is not one. */
+    const proxyId =
+      hasSuccess && typeof appointment.proxyId === 'string' && appointment.proxyId ? appointment.proxyId : null;
+    const proxy =
+      hasSuccess && typeof appointment.proxy === 'string' && appointment.proxy ? appointment.proxy : null;
+    const succeeded = hasSuccess && Boolean(proxyId || proxy);
+
     entries.push({
       /** THE MEMBER SESSION this record belongs to — the only session the copy route may ask. */
       sessionId: typeof child.id === 'string' && child.id ? child.id : null,
@@ -437,18 +503,20 @@ export function groupAppointments(children, { localProfileId = null } = {}) {
       profileId: child.profileId ?? null,
       localProfileId: child.localProfileId ?? null,
       account: appointment.account ?? null,
-      hasSuccess,
-      proxyId: hasSuccess ? appointment.proxyId ?? null : null,
-      proxy: hasSuccess ? appointment.proxy ?? null : null,
-      appointment: hasSuccess ? appointment.appointment ?? null : null,
+      hasSuccess: succeeded,
+      proxyId,
+      proxy,
+      appointment: succeeded ? appointment.appointment ?? null : null,
+      result: succeeded ? appointment.result ?? null : null,
+      eventId: appointment.eventId ?? null,
       usedAt: appointment.usedAt ?? null,
       updatedAt: appointment.updatedAt ?? null,
       observedAt: appointment.observedAt ?? null,
-      attempt: hasSuccess ? null : attempt
+      attempt: succeeded ? null : attempt
     });
   }
 
-  const successes = entries.filter((entry) => entry.hasSuccess === true && entry.proxyId);
+  const successes = entries.filter((entry) => entry.hasSuccess === true);
   const byMostRecent = [...successes].sort((left, right) => successInstant(right) - successInstant(left));
 
   const current =
@@ -460,7 +528,71 @@ export function groupAppointments(children, { localProfileId = null } = {}) {
   return {
     current,
     byProfile: entries,
-    proxyIds: [...new Set(successes.map((entry) => entry.proxyId).filter(Boolean))]
+    proxyIds: [...new Set(successes.map((entry) => entry.proxyId).filter(Boolean))],
+    /** The successes ONLY — the entries a "successful member session" reference may be taken from. */
+    successes
   };
+}
+
+/**
+ * THE SUCCESSFUL MEMBER SESSIONS A MAIN SESSION KEEPS — one per authenticated account/profile.
+ *
+ * TWO SOURCES, ONE ANSWER:
+ *
+ *   the AGGREGATE   computed from the children this process holds right now (`groupAppointments`). It is the
+ *                   freshest view, and it names the member session, its proxy and its appointment.
+ *   the STORED MAP  `session_groups.success_by_profile` — written the moment a success was established and kept
+ *                   when the main session reaches its final target. It is what survives a member row being
+ *                   unloaded, a process restart, or the group's own completion, so the main card can still open the
+ *                   member that actually completed the application step.
+ *
+ * The aggregate wins per key (it is derived from the authoritative child record); the stored entry fills in a profile
+ * whose member is no longer listed. `current` follows the appointment the card headlines: the aggregate's current
+ * success when it is one, else the stored primary (`successSessionId`), else the most recent success. It is NEVER
+ * "the most recently updated member" or "the first member available" — a session that did not complete a successful
+ * application is not a candidate at all.
+ *
+ * @param {object} input
+ * @param {object|null} input.appointments - `groupAppointments(...)`
+ * @param {object|null} input.stored - `{ byProfile, sessionId, at }` as the group row keeps it
+ * @returns {{current: object|null, byProfile: object[], sessionId: string|null}}
+ */
+export function successfulSessions({ appointments = null, stored = null } = {}) {
+  const byKey = new Map();
+
+  for (const entry of Array.isArray(stored?.byProfile) ? stored.byProfile : []) {
+    if (!isPlainObject(entry) || typeof entry.sessionId !== 'string' || !entry.sessionId) continue;
+    const key = typeof entry.key === 'string' && entry.key ? entry.key : successKeyOf(entry);
+    byKey.set(key, { ...successReference({ ...entry, usedAt: entry.usedAt ?? entry.at ?? null }, key), at: entry.at ?? null });
+  }
+
+  const aggregate = Array.isArray(appointments?.byProfile) ? appointments.byProfile : [];
+  for (const entry of aggregate) {
+    if (entry?.hasSuccess !== true || (!entry.proxyId && !entry.proxy)) continue;
+    if (typeof entry.sessionId !== 'string' || !entry.sessionId) continue;
+    const key = successKeyOf(entry);
+    /**
+     * How this reference was last confirmed. The card states it as the last successful use, so it is the record's
+     * own `usedAt` — never the moment the page read it.
+     */
+    byKey.set(key, { ...successReference(entry, key), at: entry.usedAt ?? null });
+  }
+
+  const byProfile = [...byKey.values()];
+
+  /** The aggregate's headline success, when the account it names is one of the successes. */
+  const headline = appointments?.current ?? null;
+  const headlineKey = headline?.hasSuccess === true && headline?.sessionId ? successKeyOf(headline) : null;
+
+  const byMostRecent = [...byProfile].sort((left, right) => successInstant(right) - successInstant(left));
+  const storedId = typeof stored?.sessionId === 'string' && stored.sessionId ? stored.sessionId : null;
+
+  const current =
+    (headlineKey ? byProfile.find((entry) => entry.key === headlineKey) ?? null : null) ??
+    (storedId ? byProfile.find((entry) => entry.sessionId === storedId) ?? null : null) ??
+    byMostRecent[0] ??
+    null;
+
+  return { current, byProfile, sessionId: current?.sessionId ?? null };
 }
 

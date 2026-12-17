@@ -162,6 +162,15 @@ export class AutomationSession {
    * that means for the group's own progress. Guarded, so a listener that throws can never break the update.
    */
   #onProgress = null;
+  /**
+   * Told when THIS session's appointment record changed to a SUCCESS.
+   *
+   * It is a NOTICE, never a decision: the session says which account's appointment it now holds, through which
+   * egress, and the registry (which owns the main session) decides that the parent must remember this member as the
+   * one that completed the application step. A failed attempt never reaches it, and a listener that throws can never
+   * change the report the payload is waiting for.
+   */
+  #onAppointment = null;
   /** True once THIS run has reported a complete success (the next start clears it). */
   #completionReported = false;
 
@@ -262,6 +271,8 @@ export class AutomationSession {
      * manager decides what that means for the parent's progress.
      */
     onProgress = null,
+    /** Called when this session's appointment record becomes a SUCCESS (`{sessionId, groupId, ...}`). */
+    onAppointment = null,
     payloadId = null,
     createdAt = null,
     startedAt = null,
@@ -302,6 +313,7 @@ export class AutomationSession {
     this.#proxyRetries = Number.isFinite(proxyRetries) ? Math.max(0, Math.trunc(proxyRetries)) : PROXY_START_RETRIES;
     this.#onCompleted = typeof onCompleted === 'function' ? onCompleted : null;
     this.#onProgress = typeof onProgress === 'function' ? onProgress : null;
+    this.#onAppointment = typeof onAppointment === 'function' ? onAppointment : null;
     this.#defaultTarget = defaultTarget;
     this.#observer = observer;
     this.#now = now;
@@ -1498,6 +1510,40 @@ export class AutomationSession {
       ...(recorded ? { appointment: recorded } : {})
     };
   }
+
+  /**
+   * RECORDS AN APPOINTMENT REPORT ON ITS OWN — for a confirmation that arrives when the run is no longer live.
+   *
+   * THE PROBLEM THIS SOLVES. `setProgress` is the payload's step stream, and a step report from a session that is not
+   * OPEN is refused (there is no run to progress). But an appointment is a fact about the ACCOUNT, not about the
+   * run: a booking confirmed a moment after the run finished, a member the main session's completion stopped, or a
+   * confirmed report delivered late must still be recorded — otherwise the successful appointment proxy is lost and
+   * the main session's card says "not reported" for an appointment that really exists.
+   *
+   * The record's own rules still decide (duplicate, stale, success-only-on-`created`, failures never touch the
+   * success), and the frame is announced exactly as a progress report would announce it, so a surface patches the
+   * same field.
+   *
+   * @param {object} report - one `normalizeAppointment(...).report`
+   * @param {{at?: string|null}} [options]
+   * @returns {object} the recorded outcome, or the record's own refusal
+   */
+  recordAppointment(report, { at = null } = {}) {
+    const recorded = this.#noteAppointment(report, { at });
+    if (recorded?.ok !== true) return recorded;
+    if (recorded.applied === true) {
+      this.#persist();
+      this.#emitProgress();
+      this.#noteProgress();
+    }
+    return {
+      ok: true,
+      sessionId: this.id,
+      late: true,
+      appointment: recorded,
+      progress: { ...(this.#progress ?? {}) }
+    };
+  }
   /**
    * RECORDS WHAT THE PAYLOAD REPORTED ABOUT THE APPOINTMENT'S PROXY — without persisting or announcing.
    *
@@ -1519,7 +1565,19 @@ export class AutomationSession {
   #noteAppointment(report, { at = null } = {}) {
     if (!report || typeof report !== 'object') return { ok: true, applied: false, ignored: true };
 
-    const used = new Set([this.#appliedProxyId, this.#proxyId, ...this.#consumedProxyIds].filter(Boolean));
+    /**
+     * THE PROXIES THIS BROWSER HAS REALLY BEEN LEAVING BY.
+     *
+     * Three facts, all authoritative and all this server's own: the egress applied to the browser, the one assigned
+     * to the session, and the ones it has already spent. The RELAY'S UPSTREAM is added from the runtime, because a
+     * rotation moves the relay first and the session's record a moment later — and a payload that reports the
+     * upstream it is actually dialling (the only thing it can truly observe) must be believed, not refused as
+     * "a proxy this session never used". Without it, a booking made immediately after a rotation was recorded as
+     * `proxy_not_used` and the main session's card fell back to "not reported".
+     */
+    const used = new Set(
+      [this.#appliedProxyId, this.#proxyId, this.#currentUpstreamId(), ...this.#consumedProxyIds].filter(Boolean)
+    );
     if (report.proxyId && used.has(report.proxyId) !== true) {
       this.#log.warn('session', { step: 'appointment-proxy-refused', sessionId: this.id, proxyId: report.proxyId });
       return refusal(
@@ -1536,6 +1594,12 @@ export class AutomationSession {
 
     const exact =
       report.proxyId && typeof this.#proxy.lineUrl === 'function' ? this.#proxy.lineUrl(report.proxyId) : null;
+
+    /** WHAT THE SUCCESS LOOKED LIKE BEFORE THIS REPORT, so only a REAL movement is reported to the parent. */
+    const before =
+      this.#appointment !== null && typeof this.#appointment === 'object' && !Array.isArray(this.#appointment)
+        ? this.#appointment
+        : null;
 
     const merged = mergeAppointment(this.#appointment, report, {
       at: at ?? this.#iso(),
@@ -1556,6 +1620,25 @@ export class AutomationSession {
       });
     }
 
+    /**
+     * THE MAIN SESSION IS TOLD WHEN THE SUCCESS MOVED — never when only an attempt moved.
+     *
+     * A second successful booking through another egress replaces the account's successful proxy (the merge rules
+     * decide that), and the parent's remembered reference must move with it. A failed or pending report leaves the
+     * success untouched, so NOTHING is reported for it: the parent's reference — and the timestamp it states — can
+     * never be written by an attempt.
+     */
+    const moved =
+      merged.success === true &&
+      (merged.established === true ||
+        (before?.proxyId ?? null) !== (merged.record.proxyId ?? null) ||
+        (before?.proxy ?? null) !== (merged.record.proxy ?? null) ||
+        (before?.appointment?.id ?? null) !== (merged.record.appointment?.id ?? null) ||
+        (before?.usedAt ?? null) !== (merged.record.usedAt ?? null));
+    if (moved && this.#groupId) {
+      this.#noteAppointmentSuccess({ established: merged.established === true, at: at ?? this.#iso() });
+    }
+
     return {
       ok: true,
       applied: merged.applied,
@@ -1565,6 +1648,52 @@ export class AutomationSession {
       success: merged.success,
       appointment: appointmentView(this.#appointment)
     };
+  }
+
+  /**
+   * TELLS THE REGISTRY that this session now holds its account's appointment through a specific egress.
+   *
+   * Guarded exactly like the progress notice: the parent's bookkeeping must never be able to fail the report the
+   * payload is waiting for. The MASKED view travels (never the exact string), plus the account this session
+   * authenticated as and the appointment it produced.
+   */
+  #noteAppointmentSuccess({ established = false, at = null } = {}) {
+    if (this.#onAppointment === null) return false;
+    if (!this.#groupId) return false;
+    try {
+      this.#onAppointment({
+        sessionId: this.id,
+        groupId: this.#groupId,
+        profileId: this.#profileId,
+        localProfileId: this.#localProfileId,
+        established: established === true,
+        at,
+        appointment: appointmentView(this.#appointment)
+      });
+      return true;
+    } catch (error) {
+      this.#log.problem('session', {
+        step: 'appointment-listener',
+        sessionId: this.id,
+        message: String(error?.message ?? error).slice(0, 160)
+      });
+      return false;
+    }
+  }
+
+  /**
+   * THE PROXY THE RELAY IS DIALING RIGHT NOW, when the runtime knows it — the egress a payload can observe even
+   * while the session's own record still names the previous one.
+   */
+  #currentUpstreamId() {
+    try {
+      const status = typeof this.#runtime?.status === 'function' ? this.#runtime.status() : null;
+      const egress = status?.browser?.egress ?? null;
+      const id = egress?.upstreamId ?? egress?.proxyId ?? null;
+      return typeof id === 'string' && id ? id : null;
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -565,6 +565,8 @@ export default {
           remove: (target) => deleteGroup(target),
           manage: (target) => openManage(target),
           open: (target) => openCompletedChild(target),
+          // THE SUCCESSFUL MEMBER SESSION: the one that completed the application step, from the server's record.
+          openSuccessfulSession: (target, member) => openSuccessfulSession(target, member),
           // THE MAIN CARD'S COPY: it always names the MEMBER that holds the account's appointment.
           copyAppointmentProxy,
 
@@ -1168,6 +1170,66 @@ export default {
     }
 
     /**
+     * OPEN THE MEMBER SESSION THAT COMPLETED THE APPLICATION STEP.
+     *
+     * THE CLICK NAMES THE PARENT AND, WHEN THE CARD HAS ONE, THE MEMBER THE SERVER RECORDED AS THE SUCCESS. The page
+     * never picks a session itself: the server resolves the reference from the successes it kept per account and
+     * refuses a name that is not one of them, so "the successful session" can never be an arbitrary member.
+     *
+     * WHAT THE OPERATOR SEES. The Manage view opens ON that member (its category selected, its card marked), so the
+     * session is displayed even when its browser is closed or the process no longer holds it. When the server could
+     * also show that browser — a finished workflow whose Chrome is still up — it says so and the toast reports it.
+     */
+    async function openSuccessfulSession(group, member = null) {
+      const id = group?.id;
+      if (!id) return null;
+
+      let answer = null;
+      try {
+        answer = await api.post(`/api/session-groups/${seg(id)}/successful-session/open`, {
+          sessionId: member?.sessionId ?? null
+        });
+      } catch (error) {
+        toast(
+          'the successful session was not opened',
+          error?.name === 'NetworkError' ? 'the local runtime did not answer' : error?.message ?? '',
+          'error'
+        );
+        return null;
+      }
+
+      const result = answer?.result ?? null;
+      if (answer?.ok !== true || result?.ok !== true) {
+        toast(
+          'the successful session was not opened',
+          result?.message ?? answer?.message ?? answer?.error ?? 'the local runtime refused',
+          'warning'
+        );
+        return answer;
+      }
+
+      // THE GROUP (AND THE MEMBER'S NEW VISIBILITY) IS ADOPTED FROM THE SERVER'S ANSWER.
+      if (answer.group) absorbGroup(answer.group);
+      else if (result.group) absorbGroup(result.group);
+      if (result.sessionId) patchCard(result.sessionId);
+
+      // THE SESSION ITSELF IS DISPLAYED: the Manage view, on that member's own card.
+      const current = sessionState.group(id) ?? group;
+      openManage(current, result.sessionId);
+      updateGroupCard(id);
+
+      toast(
+        'successful session',
+        result.revealed === true
+          ? `${result.label || result.sessionId}: the session that created the appointment, now in a window`
+          : `${result.label || result.sessionId}: the session that created the appointment`,
+        'success'
+      );
+      return answer;
+    }
+
+
+    /**
      * ONE PARENT-WIDE OPERATION — `start` or `stop`, never a rotation.
      *
      * THE SERVER DECIDES WHICH CHILDREN those are: the id names the parent and nothing else, so a click can never
@@ -1293,7 +1355,7 @@ export default {
      * gallery observer and its tab listeners, so nothing is left listening to a screen that is gone; reopening
      * reads the CURRENT authoritative state, never a cached list.
      */
-    function openManage(group) {
+    function openManage(group, focusSessionId = null) {
       const id = group?.id;
       if (!id) return null;
       if (state.manage?.isOpen?.() === true) state.manage.close();
@@ -1303,7 +1365,13 @@ export default {
       state.manage = openSessionManage({
         group: current,
         sessions: childrenOf(current),
-        cardOf
+        cardOf,
+        /**
+         * THE MEMBER THE ACTION NAMED IS THE ONE ON SCREEN. `focusSessionId` selects the category that member belongs
+         * to and marks its card, so opening the successful session displays THAT session — never whichever card
+         * happened to be first in the gallery.
+         */
+        focusSessionId
       });
       return state.manage;
     }

@@ -226,7 +226,7 @@ export function newGroupId(generate = randomUUID) {
 }
 
 const GROUP_COLUMNS = `id, label, mode, local_profile_id, include_proxy, created_at, updated_at,
-                       winner_session_id, completed_at`;
+                       winner_session_id, completed_at, success_session_id, success_at, success_by_profile`;
 
 const rowToGroup = (row) =>
   row
@@ -245,7 +245,19 @@ const rowToGroup = (row) =>
          * after a restart, and a second child that finishes at nearly the same moment cannot start one too.
          */
         winnerSessionId: row.winner_session_id ?? null,
-        completedAt: row.completed_at ?? null
+        completedAt: row.completed_at ?? null,
+
+        /**
+         * THE MEMBER SESSION THAT COMPLETED THE APPLICATION STEP — the primary reference (the account whose
+         * appointment the card headlines), when it was last confirmed, and the map of EVERY account's reference.
+         *
+         * It is written the moment a success is established (`recordGroupSuccess`) and read by `groupStatus()`, so
+         * the parent can name and open the member that really created an appointment even when that member's own row
+         * is no longer loaded, the group finished, or the process restarted.
+         */
+        successSessionId: row.success_session_id ?? null,
+        successAt: row.success_at ?? null,
+        successByProfile: db.readJson(row.success_by_profile, null)
       }
     : null;
 
@@ -388,6 +400,92 @@ export function claimGroupWinner(groupId, sessionId, { at = new Date().toISOStri
 export function groupWinner(groupId) {
   const group = getGroup(groupId);
   return group?.winnerSessionId ? { sessionId: group.winnerSessionId, at: group.completedAt ?? null } : null;
+}
+
+/**
+ * RECORDS THE MEMBER SESSION THAT COMPLETED THE APPLICATION STEP — per authenticated account.
+ *
+ * WHY THIS WRITE EXISTS AT ALL. The member's own appointment record names it, and the parent derives its aggregate
+ * from the children. That derivation stops working the moment the child is no longer readable — the group finished
+ * and the member was unloaded, a restart replaced the process, a row was deleted — which is exactly when the
+ * operator wants to open the session that actually booked. So the reference is written down HERE, on the parent,
+ * keyed by the account, the instant a success is established.
+ *
+ * The entry replaces the previous one for the SAME account (a later successful booking through another proxy
+ * updates the reference), and never touches another account's entry. The caller supplies the key
+ * (`session/appointment.js#successKeyOf`), the masked proxy and the appointment — never an unmasked credential.
+ *
+ * @param {string} groupId
+ * @param {object} entry - `{ key, sessionId, profileId?, localProfileId?, account?, proxyId?, proxy?,
+ *   appointment?, result?, usedAt?, eventId? }`
+ * @param {{at?: string}} [options]
+ * @returns {{ok: boolean, groupId: string, key: string|null, sessionId: string|null, at: string|null}}
+ */
+export function recordGroupSuccess(groupId, entry, { at = new Date().toISOString() } = {}) {
+  const group = String(groupId ?? '');
+  if (!group) return { ok: false, groupId: group, key: null, sessionId: null, at: null };
+  if (!entry || typeof entry !== 'object') return { ok: false, groupId: group, key: null, sessionId: null, at: null };
+
+  const key = typeof entry.key === 'string' && entry.key ? entry.key : null;
+  const sessionId = typeof entry.sessionId === 'string' && entry.sessionId ? entry.sessionId : null;
+  if (!key || !sessionId) return { ok: false, groupId: group, key, sessionId, at: null };
+
+  const row = db
+    .get()
+    .prepare('SELECT success_by_profile FROM session_groups WHERE id = ?')
+    .get(group);
+  if (!row) return { ok: false, groupId: group, key, sessionId, at: null };
+
+  const previous = db.readJson(row.success_by_profile, null);
+  const map = previous !== null && typeof previous === 'object' && !Array.isArray(previous) ? { ...previous } : {};
+  const instant = typeof at === 'string' && at ? at : new Date().toISOString();
+
+  map[key] = {
+    key,
+    sessionId,
+    profileId: entry.profileId ?? null,
+    localProfileId: entry.localProfileId ?? null,
+    account: entry.account ?? null,
+    proxyId: entry.proxyId ?? null,
+    proxy: entry.proxy ?? null,
+    appointment: entry.appointment ?? null,
+    result: entry.result ?? null,
+    usedAt: entry.usedAt ?? null,
+    eventId: entry.eventId ?? null,
+    at: instant
+  };
+
+  db.get()
+    .prepare(
+      `UPDATE session_groups
+          SET success_session_id = ?, success_at = ?, success_by_profile = ?, updated_at = ?
+        WHERE id = ?`
+    )
+    .run(sessionId, instant, db.writeJson(map), instant, group);
+
+  return { ok: true, groupId: group, key, sessionId, at: instant };
+}
+
+/**
+ * THE SUCCESSFUL MEMBER SESSION REFERENCES a group keeps, as one document:
+ * `{ sessionId, at, byProfile: [...] }`. An empty answer names nothing — it never invents a session.
+ */
+export function groupSuccessMap(groupId) {
+  const group = String(groupId ?? '');
+  if (!group) return { sessionId: null, at: null, byProfile: [] };
+  const row = db
+    .get()
+    .prepare('SELECT success_session_id, success_at, success_by_profile FROM session_groups WHERE id = ?')
+    .get(group);
+  if (!row) return { sessionId: null, at: null, byProfile: [] };
+
+  const map = db.readJson(row.success_by_profile, null);
+  const byProfile = map !== null && typeof map === 'object' && !Array.isArray(map) ? Object.values(map) : [];
+  return {
+    sessionId: row.success_session_id ?? null,
+    at: row.success_at ?? null,
+    byProfile: byProfile.filter((entry) => entry && typeof entry.sessionId === 'string' && entry.sessionId)
+  };
 }
 
 /** Every session row that belongs to one parent, newest first. */

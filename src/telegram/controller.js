@@ -244,6 +244,15 @@ export function createTelegramController({
   file = telegramKeyFile,
   /** The ONE getUpdates gate this process shares with onboarding (see `./update-gate.js`). */
   gate = createUpdateGate(),
+  /**
+   * `(sessionId) => boolean` — WHICH SESSIONS THIS LOCAL SERVER OWNS.
+   *
+   * The origin gate. An event may only alert when the session that emitted it is one of THIS process's own sessions
+   * (live, or a row it recorded). Without this verifier the controller cannot prove ownership, so it relies on the
+   * caller's trusted context — which is only ever the content bridge, whose `sessionId` is closure-bound to the
+   * session it serves.
+   */
+  localSession = null,
   log = { info() {}, warn() {}, problem() {} }
 } = {}) {
   if (!payloads || typeof payloads.active !== 'function') {
@@ -255,6 +264,54 @@ export function createTelegramController({
 
   /** The deliveries this process has in flight, so a shutdown or a test can wait for them. */
   const inFlight = new Set();
+
+  /**
+   * THE DIAGNOSTIC RING — why each event was, or was not, delivered.
+   *
+   * A bounded, in-memory list (the ledger is the durable record of QUEUED deliveries; this is the trail of the
+   * decisions that never reached it). It names the event's type, the session that emitted it and a stable step code —
+   * never a message body, a token, a chat id or an applicant's details.
+   */
+  const DIAGNOSTIC_LIMIT = 300;
+  const trail = [];
+  function diagnose(step, detail = {}, { log: logIt = null } = {}) {
+    const entry = {
+      step: String(step ?? 'unknown').slice(0, 40),
+      at: iso(),
+      type: text(detail.type),
+      sessionId: text(detail.sessionId),
+      id: text(detail.id),
+      code: text(detail.code),
+      reason: text(detail.reason)
+    };
+    trail.push(entry);
+    if (trail.length > DIAGNOSTIC_LIMIT) trail.shift();
+
+    /**
+     * WHAT IS LOGGED. A payload reports `progress` many times per run and Telegram is not subscribed to it by
+     * default, so recording "received, then not selected" for every step at INFO would bury the one line an operator
+     * needs. Skips are kept in the TRAIL (that is what `diagnostics()` is for); the log carries the decisions that
+     * actually matter for delivery — a refusal, a queued message, a confirmation, a failure.
+     */
+    const shouldLog =
+      logIt ??
+      (entry.step === 'rejected' ||
+        entry.step === 'queued' ||
+        entry.step === 'delivered' ||
+        entry.step === 'delivery-failed');
+    if (shouldLog) {
+      const payloadLog = {
+        step: entry.step,
+        type: entry.type,
+        sessionId: entry.sessionId,
+        id: entry.id,
+        code: entry.code
+      };
+      if (entry.step === 'delivery-failed' || entry.step === 'rejected') log.warn?.('telegram', payloadLog);
+      else log.info?.('telegram', payloadLog);
+    }
+    return entry;
+  }
 
   const listOf = (value) =>
     Array.isArray(value) ? [...new Set(value.map((entry) => text(entry)).filter(Boolean))] : [];
@@ -333,12 +390,21 @@ export function createTelegramController({
     const known = new Set(available.events.map((entry) => entry.type));
     // A PAYLOAD THAT IS NOT READY PROVES NOTHING ABOUT ITS EVENTS, so the stored selection is left
     // exactly as it is; only a ready manifest can retire an identifier.
-    const selected = available.ok === true ? stored.filter((type) => known.has(type)) : stored;
+    const retiredBefore = listOf(record?.retired);
+    const retired = available.ok === true ? [...new Set([...retiredBefore, ...stored.filter((type) => !known.has(type))])] : retiredBefore;
+    const restored = available.ok === true ? retired.filter((type) => known.has(type)) : [];
+    const selected = available.ok === true ? [...new Set([...stored.filter((type) => known.has(type)), ...restored])] : stored;
     const dropped = available.ok === true ? stored.filter((type) => !known.has(type)) : [];
 
     let current = record;
-    if (record && dropped.length > 0) {
-      current = store.writeRecord({ ...record, events: selected, updatedAt: iso(), syncedAt: iso() });
+    if (record && (dropped.length > 0 || restored.length > 0)) {
+      current = store.writeRecord({
+        ...record,
+        events: selected,
+        retired: retired.filter((type) => !known.has(type)),
+        updatedAt: iso(),
+        syncedAt: iso()
+      });
     }
 
     const state = configuredState(current);
@@ -381,9 +447,16 @@ export function createTelegramController({
   /**
    * SYNCHRONIZES the stored selection with the active manifest.
    *
-   * Called when an update is applied and at the start of every configuration read: selections for
-   * events that still exist are preserved, selections for events the manifest no longer declares are
-   * REMOVED, and newly declared events become available unselected (this method never enables one).
+   * Called when an update is applied and at the start of every configuration read: selections for events that still
+   * exist are preserved, selections for events the manifest no longer declares are moved to `retired` — NOT thrown
+   * away — and newly declared events become available unselected (this method never enables one).
+   *
+   * WHY RETIRED RATHER THAN DROPPED. A manifest update is a new version of the same payload, and an event may be
+   * absent from one version's declaration and present again in the next (a rename back, a temporarily disabled
+   * declaration, a rollback). Dropping the operator's choice on the first such frame silently unsubscribed them, and
+   * the next booking produced no alert — with nothing on screen saying why. Retiring keeps the choice for when the
+   * identifier is declared again, while never showing a selection the active payload cannot emit.
+   *
    * A payload that is not ready is left alone — "unknown" is not "removed".
    */
   function sync() {
@@ -397,12 +470,24 @@ export function createTelegramController({
     const known = new Set(available.events.map((entry) => entry.type));
     const selected = stored.filter((type) => known.has(type));
     const dropped = stored.filter((type) => !known.has(type));
+    const retiredBefore = listOf(record.retired);
+    const retired = [...new Set([...retiredBefore, ...dropped])];
+    const restored = retired.filter((type) => known.has(type));
 
-    if (dropped.length === 0) return { ok: true, changed: false, available: true, dropped: [] };
+    if (dropped.length === 0 && restored.length === 0) {
+      return { ok: true, changed: false, available: true, dropped: [] };
+    }
 
-    store.writeRecord({ ...record, events: selected, updatedAt: iso(), syncedAt: iso() });
-    log.info?.('telegram', { step: 'selection-synchronized', dropped: dropped.length });
-    return { ok: true, changed: true, available: true, dropped };
+    store.writeRecord({
+      ...record,
+      events: [...new Set([...selected, ...restored])],
+      retired: retired.filter((type) => !known.has(type)),
+      updatedAt: iso(),
+      syncedAt: iso()
+    });
+    if (dropped.length > 0) log.info?.('telegram', { step: 'selection-synchronized', dropped: dropped.length });
+    if (restored.length > 0) log.info?.('telegram', { step: 'selection-restored', restored: restored.length });
+    return { ok: true, changed: true, available: true, dropped, restored };
   }
 
   /**
@@ -419,6 +504,8 @@ export function createTelegramController({
     const next = {
       ...record,
       events: listOf(record.events),
+      /** A retired choice is carried forward, so a later manifest can restore it (see `sync`). */
+      retired: listOf(record.retired),
       enabled: record.enabled === true
     };
 
@@ -558,6 +645,8 @@ export function createTelegramController({
 
     const record = store.readRecord() ?? {};
     const next = { ...record, events: wanted };
+    // AN EXPLICIT CHOICE ENDS A RETIREMENT: the operator just selected an event the active manifest declares.
+    next.retired = listOf(record.retired).filter((type) => !wanted.includes(type));
     next.updatedAt = iso();
     next.syncedAt = iso();
     store.writeRecord(next);
@@ -802,7 +891,7 @@ export function createTelegramController({
    * failure immediately — the loop a local server must not run. Every outcome is written to the
    * ledger; nothing here can throw into the caller.
    */
-  async function deliver(id, token, chatId, message, attemptNo) {
+  async function deliver(id, token, chatId, message, attemptNo, shape = {}) {
     let answer = null;
     try {
       answer = await api.sendMessage(token, chatId, message);
@@ -820,6 +909,7 @@ export function createTelegramController({
     const confirmed = answer?.ok === true && Number(answer.result?.message_id) > 0;
     if (confirmed) {
       settle(id, { status: 'sent', attempts: attemptNo, error: null });
+      diagnose('delivered', { ...shape, id });
       return { ok: true, attempts: attemptNo };
     }
 
@@ -827,18 +917,19 @@ export function createTelegramController({
     if (transient && attemptNo < TELEGRAM_LIMITS.maxAttempts) {
       const pause = TELEGRAM_LIMITS.retryBaseMs * TELEGRAM_LIMITS.retryFactor ** (attemptNo - 1);
       await sleep(pause);
-      return deliver(id, token, chatId, message, attemptNo + 1);
+      return deliver(id, token, chatId, message, attemptNo + 1, shape);
     }
 
     const code = answer?.ok === true ? 'telegram_delivery' : (text(answer?.error) ?? 'telegram_delivery');
     settle(id, { status: 'failed', attempts: attemptNo, error: code });
+    diagnose('delivery-failed', { ...shape, id, code });
     log.warn?.('telegram', { step: 'delivery-failed', id, code, attempts: attemptNo });
     return { ok: false, attempts: attemptNo, error: code };
   }
 
   /** Starts one delivery in the background, and tracks it so a test or a shutdown can wait. */
-  function queueDelivery(id, token, chatId, message) {
-    const task = deliver(id, token, chatId, message, 1)
+  function queueDelivery(id, token, chatId, message, shape = {}) {
+    const task = deliver(id, token, chatId, message, 1, shape)
       .catch((error) => {
         log.problem?.('telegram', { step: 'delivery-crashed', message: error?.message ?? null });
         settle(id, { status: 'failed', attempts: 1, error: 'telegram_delivery' });
@@ -852,8 +943,12 @@ export function createTelegramController({
   /**
    * ONE EVENT RECEIVED BY THIS LOCAL SERVER — the whole delivery decision, decided HERE.
    *
-   * Seven gates, in order, and every one of them can only say no:
+   * The gates, in order, and every one of them can only say no:
    *
+   *   0. ORIGIN — the event came from a session THIS local server executes, and not from the remote main server.
+   *      The caller's context carries `origin: 'local-session'` (set by the content bridge itself, never by the
+   *      payload); a `remote`/`main-server` origin is refused, and a stated local origin is verified against the
+   *      sessions this process owns. An event that cannot prove local ownership never alerts, whatever its name.
    *   1. a configuration exists and delivery is ENABLED;
    *   2. its token is readable and its chat id usable;
    *   3. the event names a type;
@@ -862,29 +957,69 @@ export function createTelegramController({
    *   6. the event was not already claimed (the duplicate guard);
    *   7. a message can be composed.
    *
-   * It returns immediately; the request itself is queued. It never throws: the caller is the content
-   * bridge, and an alert must not be able to change an automation's outcome.
+   * Every decision is recorded in the diagnostic trail, so "why was no message sent?" has one answer per event. It
+   * returns immediately; the request itself is queued. It never throws: the caller is the content bridge, and an
+   * alert must not be able to change an automation's outcome.
    */
   function noteEvent(event = {}, context = {}) {
     try {
+      const type = text(event.type);
+      const sessionId = text(event.sessionId) ?? text(context.sessionId);
+      const origin = text(context.origin);
+
+      diagnose('received', { type, sessionId });
+
+      /**
+       * THE ORIGIN GATE. An event the remote main server generated (a notification, a forwarded frame, anything a
+       * `remote` source claims) is never an alert for this machine's operator. When the caller says the event came
+       * from a local session, the session id must be one this server owns.
+       */
+      if (origin === 'remote' || origin === 'main-server') {
+        diagnose('rejected', { type, sessionId, code: 'remote_origin' });
+        return { ok: true, skipped: 'remote_origin' };
+      }
+      if (origin === 'local-session' && typeof localSession === 'function') {
+        if (!sessionId || localSession(sessionId) !== true) {
+          diagnose('rejected', { type, sessionId, code: 'not_local' });
+          return { ok: true, skipped: 'not_local' };
+        }
+      }
+
       const record = store.readRecord();
-      if (!record || record.enabled !== true) return { ok: true, skipped: 'disabled' };
+      if (!record || record.enabled !== true) {
+        diagnose('skipped', { type, sessionId, code: 'disabled' });
+        return { ok: true, skipped: 'disabled' };
+      }
 
       const state = configuredState(record);
-      if (!state.token || !state.chatId) return { ok: true, skipped: 'unconfigured' };
+      if (!state.token || !state.chatId) {
+        diagnose('skipped', { type, sessionId, code: 'unconfigured' });
+        return { ok: true, skipped: 'unconfigured' };
+      }
 
-      const type = text(event.type);
-      if (!type) return { ok: true, skipped: 'no_type' };
+      if (!type) {
+        diagnose('skipped', { sessionId, code: 'no_type' });
+        return { ok: true, skipped: 'no_type' };
+      }
 
       const available = availability();
-      if (available.ok !== true) return { ok: true, skipped: 'no_payload' };
+      if (available.ok !== true) {
+        diagnose('skipped', { type, sessionId, code: 'no_payload' });
+        return { ok: true, skipped: 'no_payload' };
+      }
 
       const declaration = available.events.find((entry) => entry.type === type);
-      if (!declaration) return { ok: true, skipped: 'undeclared' };
+      if (!declaration) {
+        diagnose('skipped', { type, sessionId, code: 'undeclared' });
+        return { ok: true, skipped: 'undeclared' };
+      }
 
       // SELECTION IS READ HERE, after the type was checked against the current manifest.
       const selected = new Set(listOf(record.events));
-      if (!selected.has(type)) return { ok: true, skipped: 'not_selected' };
+      if (!selected.has(type)) {
+        diagnose('skipped', { type, sessionId, code: 'not_selected' });
+        return { ok: true, skipped: 'not_selected' };
+      }
 
       // COMPOSE BEFORE CLAIMING: a message that cannot be built must not leave a 'pending' row.
       const message = formatTelegramAlert({ declaration, event, context });
@@ -894,13 +1029,17 @@ export function createTelegramController({
         id,
         type,
         eventName: text(event.name),
-        sessionId: text(event.sessionId) ?? text(context.sessionId),
+        sessionId,
         executionId: text(event.executionId) ?? text(context.executionId),
         at: text(event.at) ?? text(context.at) ?? iso()
       });
-      if (claimed.claimed !== true) return { ok: true, skipped: 'duplicate', id };
+      if (claimed.claimed !== true) {
+        diagnose('skipped', { type, sessionId, id, code: 'duplicate' });
+        return { ok: true, skipped: 'duplicate', id };
+      }
 
-      queueDelivery(id, state.token, state.chatId, message);
+      queueDelivery(id, state.token, state.chatId, message, { type, sessionId });
+      diagnose('queued', { type, sessionId, id });
       return { ok: true, queued: true, id, type };
     } catch (error) {
       log.problem?.('telegram', { step: 'note-failed', message: error?.message ?? null });
@@ -911,6 +1050,19 @@ export function createTelegramController({
   /** The recent deliveries (a diagnostic list; no message text, no chat id, no token). */
   function deliveries({ limit = TELEGRAM_LIMITS.history } = {}) {
     return store.listDeliveries({ limit });
+  }
+
+  /**
+   * THE DIAGNOSTIC TRAIL — why each event was (or was not) delivered, newest last.
+   *
+   * Every step is one of the named decisions this module makes: `received`, `rejected` (with `remote_origin` /
+   * `not_local`), `skipped` (with `disabled`, `unconfigured`, `no_type`, `no_payload`, `undeclared`, `not_selected`,
+   * `duplicate`), `queued`, `delivered`, `delivery-failed`. It carries the event's type, the originating session and a
+   * code — never a message, a token, a chat id or any applicant detail.
+   */
+  function diagnostics({ limit = 50 } = {}) {
+    const wanted = Number.isInteger(limit) && limit > 0 ? Math.min(limit, DIAGNOSTIC_LIMIT) : 50;
+    return trail.slice(-wanted).map((entry) => ({ ...entry }));
   }
 
   /** Resolves once every queued delivery has settled. Used by a shutdown and by the tests. */
@@ -934,6 +1086,8 @@ export function createTelegramController({
     noteEvent,
     sync,
     deliveries,
+    /** The decision trail (why an alert was or was not sent). Never a message body, token or chat id. */
+    diagnostics,
     idle,
     /** The shared `getUpdates` gate, so onboarding and delivery cannot poll at the same time. */
     updateGate: gate,

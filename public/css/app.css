@@ -2386,6 +2386,36 @@ table.table tbody tr:hover td {
   font-style: italic;
 }
 
+/* THE MEMBER SESSION THAT COMPLETED THE APPLICATION STEP — named beside the egress it used, with the one action the
+   main card offers on it. The id is monospaced and clipped (the tooltip carries it whole); the button is the same
+   quiet text control the Copy action uses, because it is a convenience ON the value, not a card action. */
+.session-appointment-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.session-appointment-session-id {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono, monospace);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-appointment-open {
+  flex: none;
+}
+
+/* THE SESSION THE OPERATOR CAME TO SEE — the member behind "Open successful session", marked in the Manage view so
+   the card that is displayed is unmistakably THAT session. */
+.session-card.is-focus {
+  outline: 2px solid var(--accent, var(--primary));
+  outline-offset: 2px;
+}
+
 /* THE COPY CONTROL beside the egress: a quiet text button, because the field is a VALUE and this is a
    convenience on it — not a card action. It is drawn only when there is a proxy to copy, and it copies
    `host:port:user:pass` from the one route that answers with it. */

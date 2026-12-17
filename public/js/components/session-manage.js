@@ -87,15 +87,29 @@ function firstFilled(counts) {
  * @param {object[]} [options.sessions] - its children (from the one session-state layer).
  * @param {(session: object) => HTMLElement} [options.cardOf] - builds ONE child card (the page's own card).
  * @param {string} [options.category] - the category to open on; the first non-empty one by default.
+ * @param {string|null} [options.focusSessionId] - the member the caller came to look at (the successful session):
+ *   the category that holds it is selected and its card is marked, so opening a session DISPLAYS that session.
  * @returns {{ update: Function, close: Function, cardFor: Function, isOpen: () => boolean, category: string }}
  */
-export function openSessionManage({ group = null, sessions = [], cardOf = () => null, category = '' } = {}) {
+export function openSessionManage({
+  group = null,
+  sessions = [],
+  cardOf = () => null,
+  category = '',
+  focusSessionId = null
+} = {}) {
   const view = {
     group,
     sessions: Array.isArray(sessions) ? sessions : [],
     cardOf,
     closed: false
   };
+
+  /** THE SESSION THE CALLER ASKED FOR — the one opening this view must show, when it is part of this group. */
+  const focusId = typeof focusSessionId === 'string' && focusSessionId ? focusSessionId : null;
+  const focusSession = focusId
+    ? view.sessions.find((session) => String(session?.id) === focusId) ?? null
+    : null;
 
   const { body, footer, close } = openModal(view.group?.label || view.group?.id || 'Sessions', {
     full: true,
@@ -105,7 +119,9 @@ export function openSessionManage({ group = null, sessions = [], cardOf = () => 
 
   let active = CATEGORIES.some((entry) => entry.id === category)
     ? category
-    : firstFilled(categorize(view.sessions).counts);
+    : focusSession
+      ? categoryOf(focusSession)
+      : firstFilled(categorize(view.sessions).counts);
 
   const tabs = createTabs({
     tabs: CATEGORIES.map((entry) => ({ ...entry })),
@@ -164,7 +180,37 @@ export function openSessionManage({ group = null, sessions = [], cardOf = () => 
     const list = buckets[active] ?? [];
     if (resetPage === true) gallery.goTo(0);
     gallery.render({ items: list });
+    markFocus();
     return list.length;
+  }
+
+  /**
+   * MARKS THE SESSION THIS VIEW WAS OPENED FOR.
+   *
+   * The card is the member's own (the same component the page uses), so the mark is a CLASS on the node the gallery
+   * rendered — nothing is rebuilt and no second highlight system is introduced. `gallery.reveal` turns to the page
+   * that holds it, so the session is on screen even when the category has more cards than one page.
+   */
+  function markFocus() {
+    if (!focusId) return null;
+    const list = Array.isArray(gallery.items) ? gallery.items : [];
+    const index = list.findIndex((session) => String(session?.id) === focusId);
+    if (index < 0) return null;
+    const node = gallery.reveal(index);
+    for (const other of gallery.grid.querySelectorAll('.session-card.is-focus')) {
+      other.classList.remove('is-focus');
+    }
+    if (node) {
+      node.classList.add('is-focus');
+      if (typeof node.scrollIntoView === 'function') {
+        try {
+          node.scrollIntoView({ block: 'nearest' });
+        } catch {
+          /* an element that cannot scroll is still shown */
+        }
+      }
+    }
+    return node;
   }
 
   renderList();
@@ -196,6 +242,7 @@ export function openSessionManage({ group = null, sessions = [], cardOf = () => 
       const wanted = list.map((session) => String(session.id)).join('|');
       const shown = gallery.items.map((session) => String(session.id)).join('|');
       if (wanted !== shown) gallery.render({ items: list });
+      else if (focusId && gallery.grid.querySelector(`.session-card[data-session="${focusId}"]`) === null) markFocus();
       return list.length;
     },
 

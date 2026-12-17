@@ -19,7 +19,7 @@ import { createBrowserRuntime } from '../browser/runtime.js';
 import { createSessionController } from './controller.js';
 import { AutomationSession } from './session.js';
 import { groupProgress, isCompleteSuccess, normalizeProgress } from './progress.js';
-import { groupAppointments, normalizeAppointment, appointmentView } from './appointment.js';
+import { groupAppointments, normalizeAppointment, appointmentView, successKeyOf, successfulSessions } from './appointment.js';
 
 
 import {
@@ -375,6 +375,28 @@ export class SessionManager {
     }
     const starting = session.transition === 'starting';
     if (!session.isOpen && !starting) {
+      /**
+       * A CONFIRMED APPOINTMENT IS STILL ACCEPTED WHEN THE RUN IS NOT.
+       *
+       * The step stream belongs to a live run, so it is refused here exactly as before. The APPOINTMENT does not: it
+       * is a fact about the authenticated account, and the report that carries it can arrive a moment after the run
+       * finished — a member the main session's completion stopped, a page that resumed, a booking the portal
+       * confirmed late. Dropping it is what left a main session's card saying "not reported" for an appointment that
+       * really existed, so the appointment alone is recorded (through the record's own merge rules) and the step
+       * report is still refused by name.
+       */
+      const late = normalizeAppointment(data);
+      if (late.ok === true) {
+        const recorded = session.recordAppointment(late.report);
+        if (recorded?.ok === true) {
+          return {
+            ...recorded,
+            ignored: 'session_not_open',
+            message: 'the session is not open, so only its appointment record was accepted'
+          };
+        }
+        return recorded;
+      }
       // A START IS THE RUN'S FIRST MOMENT: the payload runs while the start request is still in flight,
       // so progress that arrives then belongs to this session and is accepted. Anything else — IDLE,
       // STOP, a failed start — is refused rather than displayed as live work.
@@ -922,6 +944,11 @@ export class SessionManager {
         onCompleted: (notice) => this.#onChildCompleted(notice),
         /** A child's progress moved: the main session's own aggregate is recomputed from it. */
         onProgress: (notice) => this.#onChildProgress(notice),
+        /**
+         * A CHILD'S APPOINTMENT BECAME A SUCCESS: the main session remembers WHICH member session did it, per
+         * authenticated account, so the card can open that exact session long after the group finished.
+         */
+        onAppointment: (notice) => this.#onChildAppointment(notice),
         observer: this.#observer,
         now: this.#now,
         log: this.#log
@@ -2625,6 +2652,15 @@ export class SessionManager {
     const idle = countOf(store.SESSION_STATES.idle);
     const failed = children.filter((child) => child.error && child.state !== store.SESSION_STATES.open).length;
 
+    /**
+     * THE APPOINTMENTS AND THE SUCCESSFUL-MEMBER REFERENCES — computed ONCE per read.
+     *
+     * Both are DERIVED from the same child snapshots (plus the references the parent persisted), so the entry the
+     * card headlines and the session id it must open can never describe two different members.
+     */
+    const appointments = groupAppointments(children, { localProfileId: record.localProfileId ?? null });
+    const success = successfulSessions({ appointments, stored: store.groupSuccessMap(key) });
+
     /** `running` / `partial` / `stopped` / `idle` / `attention`, DERIVED — never persisted. */
     const state =
       children.length > 0 && running === children.length
@@ -2662,7 +2698,30 @@ export class SessionManager {
        * `groupAppointments` (a running member, then the group's own profile, then the most recent). A later failure
        * on another member can therefore never displace an account's own record.
        */
-      appointments: groupAppointments(children, { localProfileId: record.localProfileId ?? null }),
+      appointments,
+
+      /**
+       * THE SUCCESSFUL MEMBER SESSIONS — one per authenticated account, preserved ACROSS the main session's final
+       * target.
+       *
+       * `appointments` above is derived from the children this process holds; the reference the operator needs must
+       * outlive that derivation (a stopped member, a reloaded process, a completed group), so it is merged with the
+       * map the parent persisted the moment each success was established (`store.recordGroupSuccess`).
+       *
+       * `current` is the reference the card acts on. It is NEVER "the last active member", "the most recently updated
+       * member" or "the first available one": only a member that ACTUALLY completed the application step appears
+       * here, and the account whose appointment the card headlines wins, then the persisted primary, then the most
+       * recent success.
+       */
+      success,
+
+      /**
+       * THE SAME REFERENCE, as the two flat fields a card and a route read without knowing the aggregate's shape:
+       * the session id alone, and the complete reference (proxy, account, appointment, when it was last confirmed).
+       * They are null when nothing has been reported — never a placeholder session.
+       */
+      successSessionId: success.sessionId,
+      successfulSession: success.current,
 
       /**
        * THE MAIN SESSION'S TEAM — the shared workflow, as the server sees it: every step's own state and the WORD a
@@ -2941,6 +3000,138 @@ export class SessionManager {
         state: session.state,
         completed: shown.completed === true,
         source: chosen.source ?? null,
+        group: this.groupStatus(key)
+      };
+    } finally {
+      this.#groupOps.delete(key);
+    }
+  }
+
+  /**
+   * OPENS THE MEMBER SESSION THAT COMPLETED THE APPLICATION STEP — the main card's `Open successful session`.
+   *
+   * THE SESSION IS CHOSEN FROM THE SUCCESSFUL REFERENCES, NEVER FROM THE CHILDREN AT LARGE. The candidate list is
+   * `groupStatus().success.byProfile`: one entry per authenticated account, each written the moment a confirmed
+   * booking established its egress and preserved on the parent. A caller may name ONE of them (`sessionId`, so a card
+   * working several accounts can open a specific one); a name that is not among them is refused by name instead of
+   * being resolved to "some member". With no name, the reference the card headlines is opened.
+   *
+   * WHAT IT DOES: when the process holds that child's browser AND its workflow finished, the SAME controlled handoff
+   * as `Open` shows it in a window (nothing about the run, the proxy, the record or the group changes). Otherwise it
+   * still answers the exact reference — the session id, its label, its account — which is what the panel uses to
+   * open that member's card. "Opening" therefore works after the main session completed, after a restart, and for a
+   * member that is not loaded; what it never does is substitute another session.
+   *
+   * @param {string} groupId
+   * @param {{sessionId?: string|null}} [options]
+   * @returns {Promise<object>}
+   */
+  async openSuccessful(groupId, { sessionId = null } = {}) {
+    const key = String(groupId ?? '');
+    const group = this.groupStatus(key);
+    if (!group) return refusal('unknown_group', 'that session group does not exist', { groupId: key });
+
+    const references = Array.isArray(group.success?.byProfile) ? group.success.byProfile : [];
+    if (references.length === 0) {
+      return refusal(
+        'no_successful_session',
+        'no session of this group has completed an application step successfully yet',
+        { groupId: key }
+      );
+    }
+
+    const wanted = typeof sessionId === 'string' && sessionId ? sessionId : null;
+    const chosen = wanted
+      ? references.find((entry) => entry.sessionId === wanted) ?? null
+      : group.success?.current ?? null;
+
+    if (!chosen) {
+      return refusal(
+        'not_successful_session',
+        'that session is not the member that completed an application step in this group',
+        { groupId: key, sessionId: wanted }
+      );
+    }
+
+    // THE RELATIONSHIP IS CHECKED, NOT ASSUMED: the reference must name one of THIS group's children.
+    const child = (Array.isArray(group.children) ? group.children : []).find((entry) => entry.id === chosen.sessionId) ?? null;
+    if (!child) {
+      return refusal('child_not_in_group', 'that session does not belong to this group', {
+        groupId: key,
+        sessionId: chosen.sessionId
+      });
+    }
+
+    const base = {
+      groupId: key,
+      sessionId: chosen.sessionId,
+      label: chosen.label || child.label || '',
+      profileId: chosen.profileId ?? child.profileId ?? null,
+      localProfileId: chosen.localProfileId ?? child.localProfileId ?? null,
+      account: chosen.account ?? null,
+      proxyId: chosen.proxyId ?? null,
+      proxy: chosen.proxy ?? null,
+      appointment: chosen.appointment ?? null,
+      usedAt: chosen.usedAt ?? null,
+      state: child.state ?? null,
+      completed: child.completed === true,
+      source: 'successful-session'
+    };
+
+    const session = this.get(chosen.sessionId);
+    /**
+     * A FINISHED BROWSER MAY BE SHOWN EXACTLY LIKE `Open` SHOWS IT. A session that is still working is NOT swapped:
+     * replacing the process under a running payload would interrupt the very work that produced the appointment, and
+     * the operator only asked to see the session. A session this process does not hold has no browser to show at all.
+     */
+    if (!session || child.completed !== true) {
+      const reason = !session ? 'session_not_loaded' : session.isOpen !== true ? 'session_not_open' : 'session_running';
+      const message =
+        reason === 'session_not_loaded'
+          ? 'the successful session is not loaded in this process; its card is opened from the group'
+          : reason === 'session_not_open'
+            ? 'the successful session has no open browser right now; its card is opened from the group'
+            : 'the successful session is still running, so its card is opened instead of its browser';
+      return {
+        ...base,
+        ok: true,
+        revealed: false,
+        browser: false,
+        reason,
+        message,
+        group: this.groupStatus(key)
+      };
+    }
+
+    const busy = this.#lockGroup(key, 'open');
+    if (busy) return busy;
+
+    try {
+      const shown = await session.reveal();
+      if (shown.ok !== true) {
+        return {
+          ...base,
+          ok: true,
+          revealed: false,
+          browser: false,
+          reason: shown.error ?? 'reveal_failed',
+          message: shown.message ?? 'the browser could not be shown; the session card is opened instead',
+          group: this.groupStatus(key)
+        };
+      }
+
+      this.#emit(OBSERVED.group, null, { groupId: key, group: this.groupStatus(key) });
+
+      return {
+        ...base,
+        ok: true,
+        revealed: true,
+        browser: true,
+        visibility: 'headful',
+        headless: false,
+        alreadyVisible: shown.alreadyVisible === true,
+        handoff: shown.handoff === true,
+        url: shown.url ?? null,
         group: this.groupStatus(key)
       };
     } finally {
@@ -3346,13 +3537,99 @@ export class SessionManager {
      * session card shows, the parent frame is announced. Without it a new successful proxy would be stored and never
      * pushed — the card would only catch up on the next step of some other member.
      */
-    const fingerprint = `${progress.status}|${progress.current}/${progress.total}|${JSON.stringify(progress.steps)}|${progress.appointmentProxy ?? ''}|${JSON.stringify(group.appointments?.current ?? null)}|${JSON.stringify(group.appointments?.byProfile ?? [])}|${group.team?.state ?? ''}|${JSON.stringify(group.team?.actionRequired ?? null)}`;
+    const fingerprint = `${progress.status}|${progress.current}/${progress.total}|${JSON.stringify(progress.steps)}|${progress.appointmentProxy ?? ''}|${JSON.stringify(group.appointments?.current ?? null)}|${JSON.stringify(group.appointments?.byProfile ?? [])}|${JSON.stringify(group.success ?? null)}|${group.team?.state ?? ''}|${JSON.stringify(group.team?.actionRequired ?? null)}`;
 
     if (this.#groupProgressSeen.get(key) === fingerprint) return false;
     this.#groupProgressSeen.set(key, fingerprint);
 
     this.#emit(OBSERVED.group, null, { groupId: key, group });
     return true;
+  }
+
+  /**
+   * ONE CHILD'S APPOINTMENT BECAME A SUCCESS — the parent remembers WHICH member session did it.
+   *
+   * THE REFERENCE IS WRITTEN, NOT DERIVED, and that is the point: the aggregate works only while the child is
+   * readable. When the main session reaches its final target the siblings are stopped, a restart replaces the
+   * process, and the operator still needs to open the member that actually completed the application step. So the
+   * session id, its account, its MASKED proxy and its appointment are stored on the parent row, keyed by the
+   * authenticated account (`successKeyOf`), one entry per profile.
+   *
+   * A failed attempt never reaches this method (the session notifies only on a success), so the remembered reference
+   * cannot be displaced by a rotation or a refusal. A successful booking through another egress for the SAME account
+   * replaces that account's entry — which is what "the successful appointment proxy changed" means.
+   */
+  #onChildAppointment({ sessionId, groupId, profileId = null, localProfileId = null, appointment = null, at = null } = {}) {
+    const groupKey = typeof groupId === 'string' && groupId ? groupId : '';
+    const childId = typeof sessionId === 'string' && sessionId ? sessionId : '';
+    if (!groupKey || !childId) return null;
+    if (!appointment || appointment.hasSuccess !== true) return null;
+    if (!appointment.proxyId && !appointment.proxy) return null;
+
+    const entry = {
+      key: successKeyOf({ account: appointment.account, localProfileId, profileId }),
+      sessionId: childId,
+      profileId,
+      localProfileId,
+      account: appointment.account ?? null,
+      proxyId: appointment.proxyId ?? null,
+      /** The MASKED address only: the exact string stays in the member's own appointment record. */
+      proxy: appointment.proxy ?? null,
+      appointment: appointment.appointment ?? null,
+      result: appointment.result ?? null,
+      usedAt: appointment.usedAt ?? null,
+      eventId: appointment.eventId ?? null
+    };
+
+    const recorded = store.recordGroupSuccess(groupKey, entry, { at: at ?? this.#iso() });
+    if (recorded?.ok === true) {
+      this.#log.info('session', {
+        step: 'group-success',
+        groupId: groupKey,
+        sessionId: childId,
+        proxyId: entry.proxyId,
+        appointment: entry.appointment?.id ?? null
+      });
+    }
+    return recorded;
+  }
+
+  /**
+   * READS EVERY CHILD'S SUCCESSFUL APPOINTMENT AND WRITES IT ONTO THE PARENT.
+   *
+   * The live registry is one source, the stored rows another (a child this process has not loaded keeps its
+   * appointment record in its row), and both are read here: the reference must be complete when the main session
+   * reaches its final target, whichever members happen to be live at that moment. Re-writing an unchanged entry is
+   * harmless (it is keyed by the account), so this is safe to run on every completion and after a restart.
+   *
+   * @returns {number} how many references were written
+   */
+  #rememberGroupSuccesses(groupId) {
+    const key = typeof groupId === 'string' && groupId ? groupId : '';
+    if (!key) return 0;
+
+    let written = 0;
+    for (const child of this.#childrenOf(key)) {
+      const appointment = child?.appointment ?? null;
+      if (!appointment || appointment.hasSuccess !== true) continue;
+      if (!appointment.proxyId && !appointment.proxy) continue;
+      const entry = {
+        key: successKeyOf({ account: appointment.account, localProfileId: child.localProfileId ?? null, profileId: child.profileId ?? null }),
+        sessionId: child.id,
+        profileId: child.profileId ?? null,
+        localProfileId: child.localProfileId ?? null,
+        account: appointment.account ?? null,
+        proxyId: appointment.proxyId ?? null,
+        proxy: appointment.proxy ?? null,
+        appointment: appointment.appointment ?? null,
+        result: appointment.result ?? null,
+        usedAt: appointment.usedAt ?? null,
+        eventId: appointment.eventId ?? null
+      };
+      const recorded = store.recordGroupSuccess(key, entry, { at: entry.usedAt ?? this.#iso() });
+      if (recorded?.ok === true) written += 1;
+    }
+    return written;
   }
 
   /**
@@ -3371,6 +3648,16 @@ export class SessionManager {
     const groupKey = typeof groupId === 'string' ? groupId : '';
     const childId = typeof sessionId === 'string' ? sessionId : '';
     if (!groupKey || !childId) return { ok: false, error: 'no_group' };
+
+    /**
+     * THE FINAL TARGET IS WHERE THE REFERENCE MUST ALREADY EXIST.
+     *
+     * Before the group is decided — before the siblings are stopped and before a reload can replace this process —
+     * every member's successful appointment is written onto the parent, keyed by its account. A success recorded
+     * before this bookkeeping existed (or by a member whose notification raced this completion) is captured too, so
+     * "open the successful session" keeps working after the group is over.
+     */
+    this.#rememberGroupSuccesses(groupKey);
 
     // A MEMBER FINISHING ITS WORK IS NOT THE TEAM FINISHING. In a main session that declared a plan, the
     // objective is the TEAM's (`team.evaluate`), and the group rule — claim a winner, stop every sibling —

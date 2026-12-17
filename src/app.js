@@ -520,6 +520,13 @@ export function createApplication({
    * new declarations (`sync`, called from the update path below).
    */
   const telegramFile = telegramKeyFile ?? defaultTelegramKeyFile;
+  /**
+   * THE SESSION REGISTRY, AS A LATE-BOUND REFERENCE.
+   *
+   * The Telegram controller is built before the registry (the registry needs the bridge, which needs the controller),
+   * so the origin gate reads this box at CALL time instead of capturing an object that does not exist yet.
+   */
+  const liveSessionsRef = { current: null };
   // ONE Bot API client for delivery and setup: a stateless wrapper, so sharing it adds no consumer.
   const telegramBotClient = telegramBot ?? createTelegramBot();
   // ONE `getUpdates` gate for both features that read updates (see `telegram/update-gate.js`).
@@ -530,6 +537,14 @@ export function createApplication({
     bot: telegramBotClient,
     file: telegramFile,
     gate: telegramGate,
+    /**
+     * WHICH SESSIONS THIS LOCAL SERVER OWNS — the origin gate.
+     *
+     * A session is local when this process holds it (live) or when its row is in this installation's database (a
+     * member that was stopped, or one a restart has not loaded). A session id that answers neither cannot be the
+     * source of an alert here, whatever the frame claims. Read at CALL time, because the registry is built below.
+     */
+    localSession: (id) => Boolean(liveSessionsRef.current?.get?.(id) ?? sessionStore.get(id)),
     log: createLogger('telegram')
   });
 
@@ -614,16 +629,18 @@ export function createApplication({
    * (`./events.js`). One dispatcher, one handler per file, no per-type branch here.
    */
   let dispatcherInstance = null;
+  /** The ACTIVE manifest's event declarations, normalized — read at CALL time, never cached. */
+  function eventDeclarations() {
+    const active = payloads.active();
+    const raw = active.ok === true ? active.record?.manifest?.schema?.events : [];
+    const normalized = normalizeDeclarations(raw);
+    if (normalized.ok === true) return normalized.declarations;
+    log.warn('events', { step: 'event-declaration-invalid', message: normalized.message });
+    return [];
+  }
   function eventDispatcher() {
     if (dispatcherInstance) return dispatcherInstance;
-    const declarations = () => {
-      const active = payloads.active();
-      const raw = active.ok === true ? active.record?.manifest?.schema?.events : [];
-      const normalized = normalizeDeclarations(raw);
-      if (normalized.ok === true) return normalized.declarations;
-      log.warn('events', { step: 'event-declaration-invalid', message: normalized.message });
-      return [];
-    };
+    const declarations = () => eventDeclarations();
     dispatcherInstance = new EventDispatcher({
       handlers: [new SlotsHandler(), new ProgressHandler({ sessions }), new ActionsHandler({ sessions })],
       forward: (event, context) =>
@@ -649,7 +666,19 @@ export function createApplication({
   }
   const dispatcher = {
     dispatch: (event, context) => eventDispatcher().dispatch(event, context),
-    deliveryOf: (event) => eventDispatcher().deliveryOf(event)
+    deliveryOf: (event) => eventDispatcher().deliveryOf(event),
+    /**
+     * WHETHER THE ACTIVE PAYLOAD DECLARES THIS EVENT TYPE.
+     *
+     * The one question the Telegram channel needs to decide that an event belongs to the LOCAL contract — asked of
+     * the same declarations the dispatcher routes with, so "the payload emits it" and "the manifest declares it"
+     * can never disagree.
+     */
+    declares: (type) => {
+      const wanted = typeof type === 'string' ? type.trim() : '';
+      if (!wanted) return false;
+      return eventDeclarations().some((entry) => entry.type === wanted);
+    }
   };
 
 
@@ -695,6 +724,9 @@ export function createApplication({
     browserSettings: () => settings.browserSettings(),
     log: createLogger('session')
   });
+
+  // THE REGISTRY IS PUBLISHED for the one gate that had to be built before it (Telegram's origin check).
+  liveSessionsRef.current = sessions;
 
   /**
    * WHICH controller a declared-variable read is served from — ONE resolver, used by the payload lane
